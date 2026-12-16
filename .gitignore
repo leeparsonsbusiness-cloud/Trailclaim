@@ -1,0 +1,10 @@
+node_modules/
+dist/
+.expo/
+work/
+attachments/
+shared/
+scratch/
+library-files/
+.env*
+*.zip

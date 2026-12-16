@@ -1,0 +1,15 @@
+{
+  "expo": {
+    "name": "Trailclaim",
+    "slug": "trailclaim",
+    "version": "1.0.0",
+    "ios": {
+      "supportsTablet": true
+    },
+    "web": {
+      "output": "static",
+      "bundler": "metro"
+    },
+    "plugins": ["expo-router"]
+  }
+}
