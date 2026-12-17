@@ -23,6 +23,7 @@ location.reload();
 App.tsx                         preferences, safe area, navigation
 app/{index,+html}.tsx           Expo Router entry and static web document
 assets/{autumn,backdrop,coast,desert,forest,sierra,snow}.jpg
+public/                         home screen icons and standalone web manifest
 components/{Brand,Scene}.tsx    compass, plate slot, path and particles
 screens/OnboardingScreen.tsx    first visit and switching
 screens/HomeScreen.tsx          hotspots and drawer
@@ -40,17 +41,9 @@ The 42% value is a design sample. Trail conditions and distances are illustrativ
 
 ## GitHub and Vercel
 
-Create an empty GitHub repository. From the extracted project directory, replace OWNER with the account or organization name.
+Production is [Trailclaim on Vercel](https://trailclaim-rosy.vercel.app/). The source repository is leeparsonsbusiness-cloud/Trailclaim. For automatic production deployments, connect Vercel to this repository and select main. Vercel uses the static export settings in vercel.json.
 
-```sh
-git init -b main
-git add .
-git commit -m "Build Trailclaim Sprint 1"
-git remote add origin https://github.com/OWNER/trailclaim.git
-git push -u origin main
-```
-
-In Vercel choose Add New → Project, import that repository, keep the root at the project directory and choose Other. vercel.json sets the build command to `npx expo export -p web` and output to `dist`. Deploy. No environment variables are needed. Test the resulting URL on Safari and Chrome. Subsequent pushes to main update production.
+On iPhone, open the production URL in Safari and choose Share → Add to Home Screen. On Android, open it in Chrome and choose Install app or Add to Home screen. If the previous icon is cached, remove the old shortcut and add it again.
 
 ## Photography
 
