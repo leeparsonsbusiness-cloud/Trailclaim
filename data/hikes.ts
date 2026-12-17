@@ -13,8 +13,16 @@ export type Outing = {
   track: Point[];
 };
 export type Point = [number, number];
-export const scene = (t: Trail) =>
-  biomes.find((b) => b.id === t.biome_id) ?? biomes[0];
+export const scene = (t: Trail) => {
+  const biome = biomes.find((b) => b.id === t.biome_id) ?? biomes[0];
+  const image =
+    t.id === "echo"
+      ? require("../assets/echo.jpg")
+      : t.id === "eaton"
+        ? require("../assets/eaton.jpg")
+        : biome.image;
+  return { ...biome, image };
+};
 export const parkFor = (t: Trail) => parks.find((p) => p.id === t.park_id)!;
 export const rockNames = [
   "Gneiss",
@@ -43,7 +51,10 @@ export const elapsed = (n: number) =>
   [Math.floor(n / 3600), Math.floor(n / 60) % 60, n % 60]
     .map((x) => String(x).padStart(2, "0"))
     .join(":");
-export function progress(history: Outing[], t: Trail) {
+export function progress(
+  history: Pick<Outing, "trail" | "recorded">[],
+  t: Trail,
+) {
   const ids = new Set(
     history
       .filter((h) => !h.recorded && h.trail.park_id === t.park_id)

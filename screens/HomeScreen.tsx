@@ -1,3 +1,4 @@
+import { useTrailclaimStore } from "../data/Journal";
 import { useEffect, useRef, useState } from "react";
 import {
   View,
@@ -43,6 +44,7 @@ export function HomeScreen({
   open: boolean;
   toggle: (open: boolean) => void;
 }) {
+  const { park, percent } = useTrailclaimStore();
   const [labelsVisible, setLabels] = useState(Date.now() - since < week);
   const fade = useRef(new Animated.Value(labelsVisible ? 1 : 0)).current;
   const slide = useRef(new Animated.Value(600)).current;
@@ -88,7 +90,7 @@ export function HomeScreen({
           }}
         >
           <Pressable
-            accessibilityLabel="Profile, 42% claimed"
+            accessibilityLabel={`Profile, ${percent(park.id)}% claimed`}
             onPress={() => go("Profile")}
             style={{
               backgroundColor: pine,
@@ -113,7 +115,7 @@ export function HomeScreen({
                 color: cream,
               }}
             >
-              42% CLAIMED
+              {percent(park.id)}% CLAIMED
             </Text>
           </Pressable>
           <Brand small />

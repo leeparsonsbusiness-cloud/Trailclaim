@@ -1,4 +1,4 @@
-import { useContext, useRef, useEffect, useState } from "react";
+import { useRef, useEffect, useState } from "react";
 import {
   ScrollView,
   View,
@@ -9,15 +9,8 @@ import {
 } from "react-native";
 import { LinearGradient } from "expo-linear-gradient";
 import { cream, pine, gold, serif } from "../theme/tokens";
-import {
-  Outing,
-  progress,
-  parkFor,
-  scene,
-  title,
-  elapsed,
-} from "../data/hikes";
-import { Journal } from "../data/Journal";
+import { Outing, parkFor, scene, title, elapsed } from "../data/hikes";
+import { useTrailclaimStore } from "../data/Journal";
 import { s, Rocks, Stats, Button } from "../components/Field";
 import { Topo } from "../components/Topo";
 import { exportCard } from "../components/exportCard";
@@ -29,13 +22,13 @@ export function Completion({
   entry: Outing;
   back: () => void;
 }) {
-  const { history } = useContext(Journal);
+  const { percent } = useTrailclaimStore();
   const { trail: t } = e;
   const card = useRef<React.ComponentRef<typeof View>>(null);
   const [sharing, share] = useState(false);
   const [message, set] = useState("");
-  const before = progress(history.slice(1), t),
-    after = progress(history, t);
+  const before = percent(t.park_id, 1),
+    after = percent(t.park_id);
   const fill = useRef(new Animated.Value(before)).current;
   useEffect(() => {
     Animated.timing(fill, {

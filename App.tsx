@@ -24,6 +24,7 @@ export default function App() {
   });
   const [prefs, save] = useState<{ biome?: Biome; since: number }>();
   const [warning, warn] = useState(false);
+  const [previewId, preview] = useState<string>();
   const [route, set] = useState<Route>("Home");
   const [open, toggle] = useState(false);
   const { width, height } = useWindowDimensions();
@@ -44,6 +45,7 @@ export default function App() {
   }, []);
   function go(next: Route) {
     toggle(false);
+    preview(undefined);
     set(next);
   }
   const back = () => go("Home");
@@ -100,29 +102,47 @@ export default function App() {
                 Storage unavailable. Changes apply to this session.
               </Text>
             )}
-            <FieldJournal>
-              {prefs &&
-                (fonts || error) &&
-                (!prefs.biome || route === "Biome Switcher" ? (
-                  <SafeAreaView style={{ flex: 1 }}>
-                    <OnboardingScreen
-                      current={prefs.biome}
-                      close={back}
-                      choose={choose}
+            {prefs && (
+              <FieldJournal
+                parkId={
+                  !prefs.biome
+                    ? ""
+                    : prefs.biome.id === "appalachian_autumn"
+                      ? "cuyahoga"
+                      : "angeles"
+                }
+              >
+                {prefs &&
+                  (fonts || error) &&
+                  (!prefs.biome || route === "Biome Switcher" ? (
+                    <SafeAreaView style={{ flex: 1 }}>
+                      <OnboardingScreen
+                        current={prefs.biome}
+                        close={back}
+                        choose={choose}
+                      />
+                    </SafeAreaView>
+                  ) : Screen ? (
+                    <SafeAreaView style={{ flex: 1 }}>
+                      <Screen
+                        biome={prefs.biome}
+                        back={back}
+                        previewId={previewId}
+                        openTrail={(id: string) => {
+                          preview(id);
+                          set("Trailhead");
+                        }}
+                      />
+                    </SafeAreaView>
+                  ) : (
+                    <HomeScreen
+                      {...{ open, toggle, go }}
+                      biome={prefs.biome}
+                      since={prefs.since}
                     />
-                  </SafeAreaView>
-                ) : Screen ? (
-                  <SafeAreaView style={{ flex: 1 }}>
-                    <Screen biome={prefs.biome} back={back} />
-                  </SafeAreaView>
-                ) : (
-                  <HomeScreen
-                    {...{ open, toggle, go }}
-                    biome={prefs.biome}
-                    since={prefs.since}
-                  />
-                ))}
-            </FieldJournal>
+                  ))}
+              </FieldJournal>
+            )}
           </View>
         </View>
       </ImageBackground>

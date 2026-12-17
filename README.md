@@ -1,4 +1,4 @@
-# Trailclaim · Sprint 2
+# Trailclaim · Sprint 3
 
 Expo SDK 58, React Native, TypeScript and Metro. Use Node 24 LTS and npm. From a fresh checkout run `npm ci`.
 
@@ -26,9 +26,16 @@ location.reload();
 5. Try Record New Trail with a name. Custom recordings appear in Profile and do not affect pilot park percentages. Reload to check persistence.
 6. On Expo Go, grant foreground location permission. Walk outdoors, keeping the app open. The gold trace reflects accepted GPS fixes. The dashed distance gauge is an estimate against the planned mileage. Pausing stops location collection. When access is unavailable, enable location in Settings and tap the GPS status to retry, or go back to discard.
 
+## Sprint 3 test loop
+
+1. In Campfire post a condition, check the kiosk alert, toggle an RSVP, accept a chat request and search Registry by park.
+2. Scan a mock specimen in Rocks. Save the result and check My Rocks and Field Guide after reload. The local allowance is five scans per day. Sample coordinates and identifications are illustrative.
+3. On a fresh Alpine Snow profile, Echo Mountain is a seeded verified example. Preview Mount Baden-Powell from Summits, finish a web simulation and check Angeles progress moves from 33% to 67%. Check the local Simulation label and unchanged verified log.
+4. Review the Profile settings preview and Castle milestones. No purchases or game inventory changes occur.
+
 ### Data boundaries
 
-Pilot trails, weather, conditions, elevation profiles and relief are mock data. Do not use the maps for navigation. The offline badge describes the bundled guide. Web requires an initial network load. A manual finish records a local result, including early finishes. Local park progress counts unique pilot routes, including simulations, separately from the sample 42% home indicator. No server claims are issued. Location coordinates are converted to a relative drawing before saving. The local journal stores observations only. Neither the permanent trophy case nor game inventory receives any entries.
+Pilot trails, weather, conditions, elevation profiles and relief are mock data. Do not use the maps for navigation. The offline badge describes the bundled guide. Web requires an initial network load. A manual finish records a local result, including early finishes. Local park progress counts unique pilot routes, including simulations. All screens share the active park. Verified rows are seeded fixtures. No server claims are issued. Location coordinates are converted to a relative drawing before saving. Hike observations stay in the journal. Scanner saves go only to real_rock_collection. AsyncStorage holds local demo data including chats and reports. Avoid entering sensitive information.
 
 ## Project layout
 
@@ -41,12 +48,16 @@ public/                         home screen icons and standalone web manifest
 components/{Brand,Scene}.tsx    compass, plate slot, path and particles
 screens/OnboardingScreen.tsx    first visit and switching
 screens/HomeScreen.tsx          hotspots and drawer
-screens/Destinations.tsx        profile, field guide, summit notes and previews
+screens/Destinations.tsx        profile, summits and castle
+screens/{Campfire,Registry,Rocks}.tsx   community, logbook and specimens
+components/Hub.tsx              shared editorial headers and controls
+services/api/{index,local}.ts   contracts and local implementation
+data/minerals.ts                regional guide
 screens/{Trailhead,Completion}.tsx  park search, kiosk, hike controls and summary
 components/{Topo,Field,ComparePhoto}.tsx  terrain, UI and field matching
 components/exportCard{,.web}.ts   native sharing and browser PNG download
 data/{hikes,useHike}.ts         illustrative routes, GPS and demo clock
-data/Journal.tsx                device-local outing history
+data/Journal.tsx                shared store and journal migration
 theme/tokens.ts                 colors and fonts
 types/schema.ts                 client data contracts
 data/{biomes,seed}.ts           six plates and pilot parks/trails
@@ -81,3 +92,13 @@ The supplied screenshots informed the visual direction. Landscape photos are bun
 - assets/sierra.jpg · https://images.unsplash.com/photo-1472396961693-142e6e269027
 
 - assets/snow.jpg · https://images.unsplash.com/photo-1506905925346-21bda4d32df4
+
+- assets/echo.jpg · https://images.unsplash.com/photo-1464822759023-fed622ff2c3b
+
+- assets/eaton.jpg · https://images.unsplash.com/photo-1498855926480-d98e83099315
+
+- assets/outcrop.jpg · https://images.unsplash.com/photo-1519904981063-b0cf448d479e
+
+- assets/ridge.jpg · https://images.unsplash.com/photo-1500534314209-a25ddb2bd429
+
+The campfires and panels PNGs are generated scene illustrations.

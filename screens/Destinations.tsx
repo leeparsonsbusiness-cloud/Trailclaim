@@ -5,81 +5,160 @@ import Gem from "lucide-react-native/icons/gem";
 import Mountain from "lucide-react-native/icons/mountain";
 import Castle from "lucide-react-native/icons/castle";
 import UserRound from "lucide-react-native/icons/user-round";
-import type { Biome } from "../data/biomes";
-import { useContext } from "react";
-import { ScrollView } from "react-native";
+import { Pressable, ScrollView } from "react-native";
+import { useState } from "react";
+import Settings from "lucide-react-native/icons/settings";
+import Crown from "lucide-react-native/icons/crown";
+import Svg, { Polyline } from "react-native-svg";
+import { RocksScreen, Sample, lock } from "./Rocks";
+import { CampfireHubScreen } from "./Campfire";
+import { Hub, Meter, Props, Seal, HeaderImage } from "../components/Hub";
+import { s, Stats, Back, Button } from "../components/Field";
 import { Topo } from "../components/Topo";
 import { TrailheadKioskScreen } from "./Trailhead";
-import { Journal } from "../data/Journal";
-import {
-  scene,
-  title,
-  descriptions,
-  rockNames,
-  parkFor,
-  progress,
-} from "../data/hikes";
-import { trails, parks } from "../data/seed";
-import { s, Stats, Mineral, Back } from "../components/Field";
-type Props = { back: () => void; biome: Biome };
-function Guide({
-  back,
-  biome,
-  page,
-  children,
-}: { page: string; children: React.ReactNode } & Props) {
-  return (
-    <ScrollView style={s.body}>
-      <Image source={biome.image} style={{ width: "100%", height: 237 }} />
-      <View style={{ position: "absolute", left: 18, top: 18 }}>
-        <Back on={back} />
-      </View>
-      <View style={[s.sheet, { marginTop: -26 }]}>
-        <Text style={s.kicker}>TRAILCLAIM / {biome.name.toUpperCase()}</Text>
-        <Text style={s.title}>{page}</Text>
-        {children}
-      </View>
-    </ScrollView>
-  );
-}
-function ParkStats() {
-  const { history } = useContext(Journal);
+import { useCatalog, useTrailclaimStore } from "../data/Journal";
+import { title, scene, route } from "../data/hikes";
+import { mineral, rarities } from "../data/minerals";
+import { pine, gold, cream } from "../theme/tokens";
+function Territory() {
+  const { percent, done, park, choosePark } = useTrailclaimStore();
+  const { parks, trails } = useCatalog();
   return (
     <>
-      {parks.map((p) => (
-        <View key={p.id} style={s.box}>
-          <Text style={s.sub}>{p.name}</Text>
-          <Text style={s.small}>
-            {p.region} ·{" "}
-            {progress(
-              history,
-              trails.find((t) => t.park_id === p.id)!,
-            )}
-            % explored locally
-          </Text>
-        </View>
+      <Text style={s.sub}>Claimed Territory</Text>
+      <View style={{ height: 168, borderRadius: 18, overflow: "hidden" }}>
+        <Image source={require("../assets/terrain.jpg")} style={s.photo} />
+        <Svg
+          width="100%"
+          height="100%"
+          style={{ position: "absolute", top: 0, left: 0 }}
+          viewBox="0 0 300 140"
+          preserveAspectRatio="none"
+        >
+          {trails
+            .filter((t) => t.park_id === park.id)
+            .map((t, i) => {
+              const points = route(t)
+                .map(([x, y]) => [x + i * 90 + 10, y * 1.4].join(","))
+                .join(" ");
+              return (
+                <Polyline
+                  key={t.id}
+                  points={points}
+                  stroke={done(t.id) ? gold : pine}
+                  fill="none"
+                  strokeWidth={done(t.id) ? 4 : 1.6}
+                  strokeDasharray={done(t.id) ? undefined : "4 4"}
+                />
+              );
+            })}
+        </Svg>
+        <Text
+          style={[
+            s.small,
+            {
+              position: "absolute",
+              bottom: 7,
+              right: 8,
+              backgroundColor: cream,
+              padding: 4,
+            },
+          ]}
+        >
+          {park.name} · Illustrative
+        </Text>
+      </View>
+      {parks.map((a) => (
+        <Pressable
+          key={a.id}
+          accessibilityRole="button"
+          onPress={() => choosePark(a.id)}
+          style={{ gap: 7, paddingVertical: 5 }}
+        >
+          <View style={s.between}>
+            <Text style={[s.label, { flex: 1 }]}>
+              {a.id === park.id ? "● " : ""}
+              {a.name}
+            </Text>
+            <Text style={s.stat}>{percent(a.id)}%</Text>
+          </View>
+          <Meter value={percent(a.id)} />
+        </Pressable>
       ))}
+      <Text style={s.small}>
+        Select a park for Home. Gold includes local simulations and sample
+        milestones.
+      </Text>
     </>
   );
 }
 function ProfileScreen(p: Props) {
-  const { history } = useContext(Journal);
+  const [settings, show] = useState(false);
+  const { history, done, peaks, rocks, park, percent, api, state } =
+    useTrailclaimStore();
+  const rank = (n: string) => rarities.indexOf(mineral(n).rarity);
+  const rare = [...rocks]
+    .sort((a, b) => rank(b.rock_name) - rank(a.rock_name))
+    .slice(0, 2);
   return (
-    <Guide {...p} page="Profile">
+    <Hub
+      {...p}
+      kind="Profile"
+      action={
+        <Pressable
+          accessibilityLabel="Settings"
+          onPress={() => show(!settings)}
+          style={{ backgroundColor: pine, padding: 10, borderRadius: 22 }}
+        >
+          <Settings color={cream} size={21} />
+        </Pressable>
+      }
+    >
+      <View style={[s.pill, { backgroundColor: pine }]}>
+        <Text style={[s.label, { color: cream }]}>trailclaim.app/@lee</Text>
+      </View>
+      <View style={s.between}>
+        <Text style={s.title}>Lee Parsons</Text>
+        <Seal text="Verified hiker · Demo" />
+      </View>
+      {settings && (
+        <View style={s.box}>
+          <Text style={s.sub}>Settings</Text>
+          <Text style={s.label}>
+            Founding Pass ·{" "}
+            {api.membership.foundingPass(state) ? "Active" : "Preview only"}
+          </Text>
+          <Text style={s.small}>
+            Free plan · 5 scans/day. Unlimited scans with the future pass.
+            Purchases are unavailable.
+          </Text>
+          <Button name="Done" on={() => show(false)} />
+        </View>
+      )}
+      <Text style={s.small}>
+        {park.name} · Home in {p.biome.name}
+      </Text>
       <Stats
         items={[
-          ["Outings", String(history.length)],
-          ["Miles", history.reduce((n, e) => n + e.miles, 0).toFixed(2)],
-          [
-            "Sightings",
-            String(history.reduce((n, e) => n + e.rocks.length, 0)),
-          ],
+          ["Claimed", percent(park.id) + "%"],
+          ["Summits", String(peaks.filter((t) => done(t.id)).length)],
+          ["Rocks", String(rocks.length)],
         ]}
       />
-      <Text style={s.small}>
-        Home biome · {p.biome.name} · Includes simulated hikes
-      </Text>
-      <ParkStats />
+      <Territory />
+      <Text style={s.sub}>Trophy Case Highlights</Text>
+      {rare.length ? (
+        <View style={[s.row, { alignItems: "stretch" }]}>
+          {rare.map((r) => (
+            <Sample key={r.id} item={r} />
+          ))}
+        </View>
+      ) : (
+        <Text style={s.small}>
+          Save a specimen in Rocks to pin your rarest discoveries here.
+        </Text>
+      )}
+      <Text style={s.small}>{lock}</Text>
       <Text style={s.sub}>Field journal</Text>
       {history.length === 0 && (
         <Text style={s.small}>
@@ -109,83 +188,100 @@ function ProfileScreen(p: Props) {
           )}
         </View>
       ))}
-    </Guide>
-  );
-}
-function RocksScreen(p: Props) {
-  const { history } = useContext(Journal);
-  return (
-    <Guide {...p} page="Real Rock Collection">
-      <Text style={s.small}>
-        Permanent trophy case · Journal sightings and simulations stay separate.
-      </Text>
-      <Text style={s.sub}>Field guide</Text>
-      {rockNames.slice(0, 7).map((n, i) => (
-        <View style={[s.box, s.row]} key={n}>
-          <Mineral size={64} name={n} />
-          <View style={{ flex: 1 }}>
-            <Text style={s.label}>{n}</Text>
-            <Text style={s.small}>{descriptions[i]}</Text>
-            <Text style={s.small}>
-              {history.filter((h) => h.rocks.includes(n)).length} journal
-              sightings
-            </Text>
-          </View>
-        </View>
-      ))}
-    </Guide>
+    </Hub>
   );
 }
 function SummitsScreen(p: Props) {
-  const { history } = useContext(Journal);
+  const { leaders, peaks, verified, history, done } = useTrailclaimStore();
+  const count = peaks.filter((t) => done(t.id)).length;
+  const rank = leaders.findIndex(([name]) => name === "Lee") + 1;
   return (
-    <Guide {...p} page="Summits">
-      <Text style={s.small}>Angeles National Forest · Pilot peak guide</Text>
-      {trails
-        .filter((t) => t.is_summit)
-        .map((t) => (
-          <View style={s.box} key={t.id}>
+    <Hub {...p} kind="Summits">
+      <Text style={s.kicker}>ANGELES NATIONAL FOREST</Text>
+      <Text style={s.title}>San Gabriel Mountains</Text>
+      <View style={[s.pill, s.row, { backgroundColor: pine }]}>
+        <Crown size={17} color={gold} />
+        <Text style={[s.small, { color: cream }]}>
+          90-Day Crown · {rank ? "#" + rank : "Unranked"} · Sample
+        </Text>
+      </View>
+      <Text style={s.label}>
+        {count} / {peaks.length} Peaks Claimed
+      </Text>
+      <Meter value={(count / peaks.length) * 100} />
+      {peaks.map((t) => {
+        const local = history.find((h) => h.trail.id === t.id);
+        const record = verified.find((r) => r.trailId === t.id);
+        return (
+          <View key={t.id} style={s.box}>
             <Image
               source={scene(t).image}
-              style={{ width: "100%", height: 116, borderRadius: 10 }}
+              style={{ width: "100%", height: 125, borderRadius: 12 }}
             />
-            <Text style={s.sub}>{t.name}</Text>
-            <Text style={s.label}>
-              {t.distance_mi} mi · +{t.elevation_gain_ft} ft ·{" "}
-              {history.filter((h) => h.trail.id === t.id).length} local outings
+            <Text style={s.sub}>{title(t)}</Text>
+            <Text style={s.small}>
+              {t.distance_mi} mi · +{t.elevation_gain_ft} ft · {t.difficulty}
             </Text>
-            <Text style={s.small}>{t.condition_note}</Text>
+            {local ? (
+              <Text style={s.label}>
+                {local.simulation ? "Simulation" : "Unverified GPS"} ·{" "}
+                {new Date(local.date).toLocaleDateString()}
+              </Text>
+            ) : record ? (
+              <Seal text="GPS Verified · Sample" />
+            ) : (
+              <Text style={s.kicker}>UNCLAIMED</Text>
+            )}
+            <Button
+              name="Preview Trail"
+              color={done(t.id) ? cream : gold}
+              on={() => p.openTrail(t.id)}
+            />
           </View>
-        ))}
-    </Guide>
-  );
-}
-function CampfireHubScreen(p: Props) {
-  return (
-    <Guide {...p} page="Campfire">
-      <Text style={s.sub}>Trail notes · Pilot parks</Text>
-      {trails.map((t) => (
-        <View style={s.box} key={t.id}>
-          <Text style={s.kicker}>{parkFor(t).region.toUpperCase()}</Text>
-          <Text style={s.sub}>{title(t)}</Text>
-          <Text style={s.small}>{t.condition_note}</Text>
-        </View>
-      ))}
-    </Guide>
+        );
+      })}
+    </Hub>
   );
 }
 function CastlePreviewScreen(p: Props) {
+  const { park, percent, peaks, done } = useTrailclaimStore();
   return (
-    <Guide {...p} page="Castle">
-      <Text style={s.label}>
-        Phase 3 • In Development — Separate from your Real Rock Collection
-      </Text>
-      <Text style={s.sub}>Your territory</Text>
-      <ParkStats />
-      <Text style={s.small}>
-        Park progress is for your journal. Observations never become game items.
-      </Text>
-    </Guide>
+    <ScrollView style={s.body}>
+      <View style={{ aspectRatio: 2, width: "100%" }}>
+        <HeaderImage kind="Castle" />
+        <View style={{ margin: 16, alignSelf: "flex-start" }}>
+          <Back on={p.back} />
+        </View>
+      </View>
+      <View
+        style={[
+          s.sheet,
+          {
+            marginTop: -36,
+            backgroundColor: "#1a3326ef",
+            marginHorizontal: 14,
+            borderRadius: 22,
+          },
+        ]}
+      >
+        <Text style={[s.kicker, { color: gold }]}>
+          TRAILCLAIM / {p.biome.name.toUpperCase()}
+        </Text>
+        <Text style={[s.title, { color: cream }]}>Your stronghold</Text>
+        <Text style={[s.label, { color: cream, lineHeight: 22 }]}>
+          Phase 3 • In Development — Built from your hiking milestones. Separate
+          from your Real Rock Collection.
+        </Text>
+        <Text style={[s.small, { color: cream }]}>
+          {peaks.filter((t) => done(t.id)).length}{" "}
+          {peaks.filter((t) => done(t.id)).length === 1 ? "peak" : "peaks"} ·{" "}
+          {percent(park.id)}% of {park.name}
+        </Text>
+      </View>
+      <View style={s.sheet}>
+        <Territory />
+      </View>
+    </ScrollView>
   );
 }
 export const destinations = [

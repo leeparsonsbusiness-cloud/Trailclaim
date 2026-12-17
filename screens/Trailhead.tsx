@@ -1,4 +1,4 @@
-import { useContext, useState, useRef, useEffect } from "react";
+import { useState, useRef, useEffect } from "react";
 import {
   View,
   Text,
@@ -19,17 +19,16 @@ import TriangleAlert from "lucide-react-native/icons/triangle-alert";
 import WifiOff from "lucide-react-native/icons/wifi-off";
 import Navigation from "lucide-react-native/icons/navigation";
 import Scan from "lucide-react-native/icons/scan-line";
-import { parks, trails } from "../data/seed";
+
 import type { Biome } from "../data/biomes";
 import type { Trail } from "../types/schema";
 import { pine, cream, sienna, gold } from "../theme/tokens";
-import { Journal } from "../data/Journal";
+import { useTrailclaimStore, useCatalog } from "../data/Journal";
 import { useHike, simulation } from "../data/useHike";
 import {
   scene,
   project,
   parkFor,
-  progress,
   elapsed,
   title,
   Outing,
@@ -136,22 +135,35 @@ function TrailRow({
 }
 export function TrailheadKioskScreen({
   back,
+  previewId,
   biome,
 }: {
   back: () => void;
   biome: Biome;
+  previewId?: string;
 }) {
+  const { parks, trails } = useCatalog();
+  const {
+    add,
+    park: active,
+    choosePark,
+    reports,
+    percent,
+    done: claimed,
+  } = useTrailclaimStore();
   const [t, select] = useState(
-    trails.find((r) => r.biome_id === biome.id) ?? trails[0],
+    trails.find((r) => r.id === previewId) ??
+      trails.find((r) => r.park_id === active.id && r.biome_id === biome.id) ??
+      trails.find((r) => r.park_id === active.id)!,
   );
-  const [mode, set] = useState<Mode>("kiosk");
+  const [mode, set] = useState<Mode>(previewId ? "preview" : "kiosk");
   const [initialScene, initial] = useState(true);
   const [query, search] = useState("");
   const [name, rename] = useState("");
   const [panel, show] = useState<"rocks" | "finish" | "discard" | null>(null);
   const [recorded, record] = useState(false);
   const [result, save] = useState<Outing>();
-  const { history, add } = useContext(Journal);
+
   const hike = useHike(t, mode === "live");
   const frame = useRef<React.ComponentRef<typeof View>>(null),
     root = useRef<React.ComponentRef<typeof View>>(null);
@@ -163,7 +175,13 @@ export function TrailheadKioskScreen({
   const names = [...new Set(choices.flatMap((r) => r.expected_rocks))];
   const preview = mode === "preview",
     custom = mode === "record";
-  const done = (r: Trail) => history.some((h) => h.trail.id === r.id);
+  const done = (r: Trail) => claimed(r.id);
+  useEffect(() => {
+    choosePark(park.id);
+  }, [park.id]);
+  const notices = reports.filter((c) =>
+    preview ? c.trailId === t.id : choices.some((r) => r.id === c.trailId),
+  );
   function close() {
     if (mode === "live") {
       if (panel) show(null);
@@ -533,7 +551,12 @@ export function TrailheadKioskScreen({
                   [
                     [WifiOff, "Offline guide"],
                     [CloudSun, park.id === "angeles" ? "54°F" : "62°F"],
-                    [TriangleAlert, "Caution"],
+                    [
+                      TriangleAlert,
+                      notices.length
+                        ? "Caution · " + notices.length
+                        : "No reports",
+                    ],
                   ] as const
                 ).map(([Icon, text]) => (
                   <View
@@ -551,7 +574,7 @@ export function TrailheadKioskScreen({
                   >
                     <Icon
                       size={13}
-                      color={text === "Caution" ? "#ffba79" : cream}
+                      color={text.startsWith("Caution") ? "#ffba79" : cream}
                     />
                     <Text style={[s.small, { color: cream, fontSize: 11 }]}>
                       {text}
@@ -646,6 +669,16 @@ export function TrailheadKioskScreen({
               <Text style={s.title}>
                 {custom ? "Record New Trail" : preview ? t.name : park.name}
               </Text>
+              {!!notices.length && (
+                <View style={{ gap: 4 }}>
+                  {notices.map((n) => (
+                    <Text key={n.date} style={[s.small, { color: "#914322" }]}>
+                      {title(trails.find((r) => r.id === n.trailId)!)} ·{" "}
+                      {n.note} · {n.source === "fixture" ? "Sample" : n.author}
+                    </Text>
+                  ))}
+                </View>
+              )}
               {preview || custom ? (
                 <>
                   {custom ? (
@@ -703,9 +736,7 @@ export function TrailheadKioskScreen({
                 <>
                   <View style={s.between}>
                     <Text style={s.sub}>Trails · {choices.length}</Text>
-                    <Text style={s.small}>
-                      {progress(history, t)}% explored
-                    </Text>
+                    <Text style={s.small}>{percent(park.id)}% explored</Text>
                   </View>
                   <View>
                     {choices.map((r) => (
