@@ -57,3 +57,29 @@ export const trails: Trail[] = [
     expected_rocks: ["Sandstone", "Shale"],
   },
 ];
+trails.push(
+  {
+    id: "eaton",
+    park_id: "angeles",
+    name: "Eaton Canyon Falls",
+    distance_mi: 3.5,
+    elevation_gain_ft: 440,
+    biome_id: "socal_coastal",
+    is_summit: false,
+    difficulty: "moderate",
+    condition_note: "Check current closures and creek levels before visiting.",
+    expected_rocks: ["Gneiss", "Schist", "Quartz"],
+  },
+  {
+    id: "brandywine",
+    park_id: "cuyahoga",
+    name: "Brandywine Gorge Loop",
+    distance_mi: 1.5,
+    elevation_gain_ft: 160,
+    biome_id: "appalachian_autumn",
+    is_summit: false,
+    difficulty: "easy",
+    condition_note: "Stay on the boardwalk near the waterfall.",
+    expected_rocks: ["Shale", "Sandstone", "Sharon conglomerate"],
+  },
+);

@@ -1,3 +1,4 @@
+import { FieldJournal } from "./data/Journal";
 import { useState, useEffect } from "react";
 import {
   View,
@@ -48,6 +49,7 @@ export default function App() {
   const back = () => go("Home");
   useEffect(() => {
     const sub = BackHandler.addEventListener("hardwareBackPress", () => {
+      if (route === "Trailhead") return false;
       if (!open && route === "Home") return false;
       back();
       return true;
@@ -98,27 +100,29 @@ export default function App() {
                 Storage unavailable. Changes apply to this session.
               </Text>
             )}
-            {prefs &&
-              (fonts || error) &&
-              (!prefs.biome || route === "Biome Switcher" ? (
-                <SafeAreaView style={{ flex: 1 }}>
-                  <OnboardingScreen
-                    current={prefs.biome}
-                    close={back}
-                    choose={choose}
+            <FieldJournal>
+              {prefs &&
+                (fonts || error) &&
+                (!prefs.biome || route === "Biome Switcher" ? (
+                  <SafeAreaView style={{ flex: 1 }}>
+                    <OnboardingScreen
+                      current={prefs.biome}
+                      close={back}
+                      choose={choose}
+                    />
+                  </SafeAreaView>
+                ) : Screen ? (
+                  <SafeAreaView style={{ flex: 1 }}>
+                    <Screen biome={prefs.biome} back={back} />
+                  </SafeAreaView>
+                ) : (
+                  <HomeScreen
+                    {...{ open, toggle, go }}
+                    biome={prefs.biome}
+                    since={prefs.since}
                   />
-                </SafeAreaView>
-              ) : Screen ? (
-                <SafeAreaView style={{ flex: 1 }}>
-                  <Screen biome={prefs.biome} back={back} />
-                </SafeAreaView>
-              ) : (
-                <HomeScreen
-                  {...{ open, toggle, go }}
-                  biome={prefs.biome}
-                  since={prefs.since}
-                />
-              ))}
+                ))}
+            </FieldJournal>
           </View>
         </View>
       </ImageBackground>

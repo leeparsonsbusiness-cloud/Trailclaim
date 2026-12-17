@@ -1,4 +1,4 @@
-# Trailclaim · Sprint 1
+# Trailclaim · Sprint 2
 
 Expo SDK 58, React Native, TypeScript and Metro. Use Node 24 LTS and npm. From a fresh checkout run `npm ci`.
 
@@ -17,17 +17,36 @@ localStorage.setItem(key, JSON.stringify(prefs));
 location.reload();
 ```
 
+## Sprint 2 test loop
+
+1. Choose Alpine Snow, continue and tap Trailhead. Select Mount Baden-Powell. Check the gold preview, elevation, sample conditions and mineral guide.
+2. Start Hike. The web simulation follows the illustrative route over 60 seconds. Pause and resume. Open Scan Rock and optionally choose a photo. Match a sample by sight. A second tap on that mineral removes it. Photos are never uploaded.
+3. Wait for the end prompt or tap Finish for an early manual finish. Save hike. The summit result shows your actual demo time, distance, observations and park change. Open Share card and download the 1080 × 1350 PNG. Return to Territory.
+4. Open Trailhead → Search / Switch Park. Find Ohio, select Cuyahoga Valley and hike Ledges Trail. Save to see Trail Complete. Repeating a trail does not earn additional local percentage.
+5. Try Record New Trail with a name. Custom recordings appear in Profile and do not affect pilot park percentages. Reload to check persistence.
+6. On Expo Go, grant foreground location permission. Walk outdoors, keeping the app open. The gold trace reflects accepted GPS fixes. The dashed distance gauge is an estimate against the planned mileage. Pausing stops location collection. When access is unavailable, enable location in Settings and tap the GPS status to retry, or go back to discard.
+
+### Data boundaries
+
+Pilot trails, weather, conditions, elevation profiles and relief are mock data. Do not use the maps for navigation. The offline badge describes the bundled guide. Web requires an initial network load. A manual finish records a local result, including early finishes. Local park progress counts unique pilot routes, including simulations, separately from the sample 42% home indicator. No server claims are issued. Location coordinates are converted to a relative drawing before saving. The local journal stores observations only. Neither the permanent trophy case nor game inventory receives any entries.
+
 ## Project layout
 
 ```text
 App.tsx                         preferences, safe area, navigation
 app/{index,+html}.tsx           Expo Router entry and static web document
 assets/{autumn,backdrop,coast,desert,forest,sierra,snow}.jpg
+assets/{kiosk,rocks}.png and assets/terrain.jpg   generated still assets
 public/                         home screen icons and standalone web manifest
 components/{Brand,Scene}.tsx    compass, plate slot, path and particles
 screens/OnboardingScreen.tsx    first visit and switching
 screens/HomeScreen.tsx          hotspots and drawer
-screens/Destinations.tsx        six placeholder screens
+screens/Destinations.tsx        profile, field guide, summit notes and previews
+screens/{Trailhead,Completion}.tsx  park search, kiosk, hike controls and summary
+components/{Topo,Field,ComparePhoto}.tsx  terrain, UI and field matching
+components/exportCard{,.web}.ts   native sharing and browser PNG download
+data/{hikes,useHike}.ts         illustrative routes, GPS and demo clock
+data/Journal.tsx                device-local outing history
 theme/tokens.ts                 colors and fonts
 types/schema.ts                 client data contracts
 data/{biomes,seed}.ts           six plates and pilot parks/trails
@@ -37,11 +56,11 @@ package.json  package-lock.json  .gitignore  README.md
 dist/                           generated static export, ignored
 ```
 
-The 42% value is a design sample. Trail conditions and distances are illustrative. Rock sightings are for observation only. No field verification or collection permissions are implied. No backend runs in Sprint 1. Use data/seed.ts as mock fixtures. Review schema.sql before applying to an empty Supabase project. Real rock records are permanent observation trophies. The empty game table has no client access or connection to those records.
+The 42% value is a design sample. Trail conditions and distances are illustrative. Rock sightings are for observation only. No field verification or collection permissions are implied. No backend runs in Sprint 2. Use data/seed.ts as mock fixtures. Review schema.sql before applying to an empty Supabase project. Real rock records are permanent observation trophies. The empty game table has no client access or connection to those records.
 
 ## GitHub and Vercel
 
-Production is [Trailclaim on Vercel](https://trailclaim-rosy.vercel.app/). The source repository is leeparsonsbusiness-cloud/Trailclaim. For automatic production deployments, connect Vercel to this repository and select main. Vercel uses the static export settings in vercel.json.
+Production is [Trailclaim on Vercel](https://trailclaim.vercel.app/). The source repository is leeparsonsbusiness-cloud/Trailclaim. For automatic production deployments, connect Vercel to this repository and select main. Vercel uses the static export settings in vercel.json.
 
 On iPhone, open the production URL in Safari and choose Share → Add to Home Screen. On Android, open it in Chrome and choose Install app or Add to Home screen. If the previous icon is cached, remove the old shortcut and add it again.
 

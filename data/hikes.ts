@@ -1,0 +1,174 @@
+import type { Trail } from "../types/schema";
+import { biomes } from "./biomes";
+import { parks, trails } from "./seed";
+export type Outing = {
+  trail: Trail;
+  date: number;
+  miles: number;
+  gain: number;
+  seconds: number;
+  rocks: string[];
+  simulation: boolean;
+  recorded: boolean;
+  track: Point[];
+};
+export type Point = [number, number];
+export const scene = (t: Trail) =>
+  biomes.find((b) => b.id === t.biome_id) ?? biomes[0];
+export const parkFor = (t: Trail) => parks.find((p) => p.id === t.park_id)!;
+export const rockNames = [
+  "Gneiss",
+  "Granite",
+  "Schist",
+  "Sharon conglomerate",
+  "Sandstone",
+  "Shale",
+  "Quartz",
+  "Jasper",
+  "Slate",
+];
+export const descriptions = [
+  "Alternating bands of light and dark minerals",
+  "Interlocking crystals of quartz and feldspar",
+  "Silvery mica flakes that catch the light",
+  "Rounded quartz pebbles set in coarse sand",
+  "Visible grains and warm sediment layers",
+  "Thin layers of compacted mud",
+  "Glassy crystals with a milky sheen",
+  "Iron-rich, opaque red quartz",
+  "Fine grain with flat cleavage planes",
+];
+export const title = (t: Trail) => t.name.split(" via ")[0];
+export const elapsed = (n: number) =>
+  [Math.floor(n / 3600), Math.floor(n / 60) % 60, n % 60]
+    .map((x) => String(x).padStart(2, "0"))
+    .join(":");
+export function progress(history: Outing[], t: Trail) {
+  const ids = new Set(
+    history
+      .filter((h) => !h.recorded && h.trail.park_id === t.park_id)
+      .map((h) => h.trail.id),
+  );
+  return Math.round(
+    (100 * ids.size) / trails.filter((r) => r.park_id === t.park_id).length,
+  );
+}
+// Normalized sample waypoints on illustrative terrain, never navigation data.
+const routes: Record<string, Point[]> = {
+  "baden-powell": [
+    [19, 83],
+    [26, 77],
+    [21, 72],
+    [35, 70],
+    [29, 64],
+    [44, 60],
+    [36, 55],
+    [50, 52],
+    [46, 44],
+    [60, 41],
+    [55, 36],
+    [66, 29],
+    [65, 23],
+    [78, 17],
+  ],
+  echo: [
+    [19, 83],
+    [32, 78],
+    [29, 71],
+    [44, 67],
+    [42, 58],
+    [60, 55],
+    [57, 48],
+    [74, 46],
+    [64, 38],
+    [67, 33],
+    [49, 30],
+    [53, 24],
+    [40, 17],
+  ],
+  ledges: [
+    [43, 84],
+    [28, 77],
+    [23, 67],
+    [31, 58],
+    [24, 45],
+    [29, 33],
+    [46, 28],
+    [54, 17],
+    [69, 23],
+    [80, 38],
+    [69, 51],
+    [75, 61],
+    [61, 73],
+    [45, 80],
+  ],
+  "blue-hen": [
+    [77, 84],
+    [68, 73],
+    [53, 72],
+    [46, 62],
+    [51, 53],
+    [35, 50],
+    [23, 40],
+    [33, 34],
+    [30, 24],
+    [43, 17],
+  ],
+};
+export function route(t: Trail) {
+  return (
+    routes[t.id] ??
+    ([
+      [22, 84],
+      [40, 68],
+      [35, 57],
+      [64, 48],
+      [57, 32],
+      [80, 19],
+    ] as Point[])
+  );
+}
+export function segment(points: Point[], fraction: number) {
+  const n = (points.length - 1) * Math.min(1, Math.max(0, fraction)),
+    i = Math.floor(n);
+  const [x, y] = points[i],
+    [u, v] = points[i + 1] ?? points[i];
+  return [
+    ...points.slice(0, i + 1),
+    [x + (u - x) * (n - i), y + (v - y) * (n - i)] as Point,
+  ];
+}
+export function distance([x, y]: Point, [u, v]: Point) {
+  return (
+    Math.hypot((x - u) * Math.cos(((y + v) * Math.PI) / 360), y - v) * 69.093
+  );
+}
+export function project(track: Point[]): Point[] {
+  const [lng, lat] = track[0];
+  const local = track.map(([x, y]) => [
+    (x - lng) * Math.cos((lat * Math.PI) / 180),
+    (y - lat) * 0.67,
+  ]);
+  const bounds = local.reduce(
+    ([a, b, c, d], [x, y]) => [
+      Math.min(a, x),
+      Math.max(b, x),
+      Math.min(c, y),
+      Math.max(d, y),
+    ],
+    [0, 0, 0, 0],
+  );
+  const [l, r, b, t] = bounds,
+    scale = 64 / Math.max(r - l, t - b, 0.001);
+  return local.map(([x, y]) => [
+    50 + (x - (l + r) / 2) * scale,
+    50 - (y - (t + b) / 2) * scale,
+  ]);
+}
+export type CardInfo = {
+  image: number;
+  name: string;
+  park: string;
+  stats: string;
+  badge: string;
+};
