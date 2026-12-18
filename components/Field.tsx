@@ -135,7 +135,15 @@ export function Stats({ items }: { items: [string, string][] }) {
     </View>
   );
 }
-export function Mineral({ name, size = 44 }: { name: string; size?: number }) {
+export function Mineral({
+  name,
+  size = 44,
+  photoUri,
+}: {
+  name: string;
+  size?: number;
+  photoUri?: string;
+}) {
   const i = Math.max(0, rockNames.indexOf(name));
   return (
     <View
@@ -144,26 +152,41 @@ export function Mineral({ name, size = 44 }: { name: string; size?: number }) {
         height: size,
         borderRadius: 12,
         overflow: "hidden",
+        backgroundColor: "#e8e3d6",
       }}
     >
-      <Image
-        source={require("../assets/rocks.png")}
-        style={{
-          width: size * 3,
-          height: size * 3,
-          left: -(i % 3) * size,
-          top: -Math.floor(i / 3) * size,
-        }}
-      />
+      {photoUri ? (
+        <Image
+          source={{ uri: photoUri }}
+          resizeMode="cover"
+          style={{ width: size, height: size }}
+        />
+      ) : (
+        <Image
+          source={require("../assets/rocks.png")}
+          style={{
+            width: size * 3,
+            height: size * 3,
+            left: -(i % 3) * size,
+            top: -Math.floor(i / 3) * size,
+          }}
+        />
+      )}
     </View>
   );
 }
-export function Rocks({ names }: { names: string[] }) {
+export function Rocks({
+  names,
+  photos,
+}: {
+  names: string[];
+  photos?: Record<string, string>;
+}) {
   return (
     <View style={[s.row, { flexWrap: "wrap" }]}>
       {names.map((n) => (
         <View key={n} style={{ alignItems: "center", gap: 3, width: 78 }}>
-          <Mineral name={n} size={54} />
+          <Mineral name={n} size={54} photoUri={photos?.[n]} />
           <Text style={[s.small, { textAlign: "center" }]}>{n}</Text>
         </View>
       ))}

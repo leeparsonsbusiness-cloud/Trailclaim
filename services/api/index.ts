@@ -25,6 +25,16 @@ export interface Specimen extends RealRockCollection {
   region: number;
   source: "sample" | "manual" | "identified";
   location: string;
+  confidence?: number;
+}
+export interface PendingRockScan {
+  id: string;
+  trailId: string;
+  region: number;
+  photoUri?: string;
+  capturedAt: number;
+  location: string;
+  suggestedRock?: string;
 }
 export interface ScanInput {
   region: number;
@@ -32,11 +42,13 @@ export interface ScanInput {
   hardness: string;
   streak: string;
   photo?: string;
+  preferred?: string;
 }
 export interface ScanResult {
   matches: string[];
   source: "sample" | "identified";
   location: string;
+  confidence: number;
 }
 export interface Snapshot {
   createdAt: number;
@@ -48,6 +60,8 @@ export interface Snapshot {
   messages: Message[];
   requests: Record<string, "incoming" | "sent" | "accepted">;
   real_rock_collection: Specimen[];
+  pending_rock_scans: PendingRockScan[];
+  offline_packs: string[];
   scans: number[];
   pass: boolean;
 }
@@ -86,7 +100,10 @@ export interface TrailclaimAPI {
   rockScans: {
     identify: (s: Snapshot, input: ScanInput) => Promise<ScanResult>;
     remaining: (s: Snapshot) => number;
+    queueOffline: (s: Snapshot, scan: PendingRockScan) => Snapshot;
+    flushQueue: (s: Snapshot, trails: Trail[]) => Snapshot;
   };
+  offlinePacks: { toggle: (s: Snapshot, trailId: string) => Snapshot };
   rockCollection: { save: (s: Snapshot, item: Specimen) => Snapshot };
   membership: { foundingPass: (s: Snapshot) => boolean };
   fallback: (parkId: string) => Snapshot;

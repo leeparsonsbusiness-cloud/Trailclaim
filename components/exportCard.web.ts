@@ -1,10 +1,10 @@
 import { Asset } from "expo-asset";
 import { type View } from "react-native";
-import { cream, pine, serif, ui } from "../theme/tokens";
+import { cream, pine, gold, serif, ui } from "../theme/tokens";
 import type { CardInfo } from "../data/hikes";
 
 // WebKit can omit CSS background images from an SVG foreignObject snapshot.
-// Paint the local plate directly so the export is independent of DOM scaling.
+// Paint the framed 4:5 Summit Claim Card directly so export is independent of DOM scaling.
 export async function exportCard(
   _view: React.ComponentRef<typeof View>,
   info: CardInfo,
@@ -17,45 +17,81 @@ export async function exportCard(
   canvas.height = 1350;
   const ctx = canvas.getContext("2d");
   if (!ctx) throw new Error("No canvas context");
-  const scale = Math.max(1080 / image.naturalWidth, 1350 / image.naturalHeight);
-  const w = image.naturalWidth * scale,
-    h = image.naturalHeight * scale;
-  ctx.drawImage(image, (1080 - w) / 2, (1350 - h) / 2, w, h);
-  const gradient = ctx.createLinearGradient(0, 0, 0, 1350);
-  gradient.addColorStop(0, "#091810ad");
-  gradient.addColorStop(0.4, "#09181000");
-  gradient.addColorStop(1, pine);
-  ctx.fillStyle = gradient;
-  ctx.fillRect(0, 0, 1080, 1350);
+
+  // Outer warm cream mat + Deep Pine card + thin Claim Gold inner frame
   ctx.fillStyle = cream;
-  ctx.font = "72px " + serif + ", serif";
-  ctx.fillText("Trailclaim", 56, 114);
-  ctx.font = "42px " + ui + ", sans-serif";
-  ctx.fillText(info.stats, 56, 1284, 968);
-  ctx.font = "36px " + ui + ", sans-serif";
-  ctx.fillText(info.park, 56, 1212, 968);
-  ctx.font = "80px " + serif + ", serif";
-  const lines = [""];
-  for (const word of info.name.split(" ")) {
-    const line = lines[lines.length - 1];
-    if (
-      line &&
-      lines.length < 2 &&
-      ctx.measureText(line + " " + word).width > 968
-    )
-      lines.push(word);
-    else lines[lines.length - 1] = [line, word].filter(Boolean).join(" ");
+  ctx.fillRect(0, 0, 1080, 1350);
+  ctx.fillStyle = pine;
+  ctx.fillRect(28, 28, 1024, 1294);
+  ctx.strokeStyle = gold;
+  ctx.lineWidth = 3;
+  ctx.strokeRect(48, 48, 984, 1254);
+
+  // Header
+  ctx.fillStyle = cream;
+  ctx.font = "600 26px " + ui + ", sans-serif";
+  ctx.fillText(info.badge.toUpperCase(), 80, 108);
+
+  // Framed hero photo
+  const photoTop = 140;
+  const photoH = 560;
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(50, photoTop, 980, photoH);
+  ctx.clip();
+  const scale = Math.max(980 / image.naturalWidth, photoH / image.naturalHeight);
+  const w = image.naturalWidth * scale;
+  const h = image.naturalHeight * scale;
+  ctx.drawImage(image, 540 - w / 2, photoTop + (photoH - h) / 2, w, h);
+  // Subtle glowing gold route accent
+  ctx.strokeStyle = gold;
+  ctx.lineWidth = 6;
+  ctx.shadowColor = gold;
+  ctx.shadowBlur = 18;
+  ctx.beginPath();
+  ctx.moveTo(490, photoTop + photoH);
+  ctx.bezierCurveTo(600, photoTop + 420, 420, photoTop + 290, 560, photoTop + 120);
+  ctx.stroke();
+  ctx.restore();
+
+  // Trail title
+  ctx.fillStyle = cream;
+  ctx.font = "64px " + serif + ", serif";
+  ctx.textAlign = "center";
+  ctx.fillText(info.name.toUpperCase(), 540, 788, 900);
+
+  // Gold rules + Stats
+  ctx.strokeStyle = gold;
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.moveTo(96, 834);
+  ctx.lineTo(984, 834);
+  ctx.moveTo(96, 1016);
+  ctx.lineTo(984, 1016);
+  ctx.stroke();
+
+  ctx.font = "500 44px monospace";
+  ctx.fillStyle = cream;
+  ctx.fillText(info.stats, 540, 940, 900);
+
+  if (info.parkSummary) {
+    ctx.font = "500 28px monospace";
+    ctx.fillStyle = cream;
+    ctx.fillText(info.parkSummary, 540, 1084, 900);
   }
-  let y = 1125;
-  for (const line of lines.reverse()) {
-    ctx.fillText(line, 56, y, 968);
-    y -= 94;
-  }
-  ctx.font = "32px " + ui + ", sans-serif";
-  ctx.fillStyle = "#ffda73";
-  ctx.fillText(info.badge, 56, y - 15, 968);
+
+  // Footer
+  ctx.textAlign = "left";
+  ctx.font = "24px monospace";
+  ctx.fillStyle = "#c8d1c9";
+  ctx.fillText(info.park.toUpperCase(), 84, 1244, 580);
+  ctx.textAlign = "right";
+  ctx.font = "34px " + serif + ", serif";
+  ctx.fillStyle = cream;
+  ctx.fillText("TRAILCLAIM", 996, 1244);
+
   const link = document.createElement("a");
   link.href = canvas.toDataURL("image/png");
-  link.download = "Trailclaim.png";
+  link.download = "Trailclaim-Claim-Card.png";
   link.click();
 }

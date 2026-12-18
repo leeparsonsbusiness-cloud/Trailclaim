@@ -14,14 +14,15 @@ export function useHike(trail: Trail, active: boolean) {
     simulation ? "Web simulation" : "Acquiring GPS",
   );
   const [rocks, scan] = useState<string[]>([]);
+  const [rockPhotos, setRockPhotos] = useState<Record<string, string>>({});
   const [attempt, retry] = useState(0);
   const millis = useRef(0);
+  const anchor = useRef(Date.now());
   useEffect(() => {
     if (!active || paused) return;
-    const start = Date.now(),
-      before = millis.current;
+    anchor.current = Date.now() - millis.current;
     const timer = setInterval(
-      () => time(Math.floor((before + Date.now() - start) / 1000)),
+      () => time(Math.floor((Date.now() - anchor.current) / 1000)),
       500,
     );
     const sub = AppState.addEventListener("change", (state) => {
@@ -30,7 +31,7 @@ export function useHike(trail: Trail, active: boolean) {
     return () => {
       clearInterval(timer);
       sub.remove();
-      millis.current = before + Date.now() - start;
+      millis.current = Date.now() - anchor.current;
     };
   }, [active, paused]);
   useEffect(() => {
@@ -108,6 +109,14 @@ export function useHike(trail: Trail, active: boolean) {
     1,
     simulation ? seconds / 60 : miles / trail.distance_mi,
   );
+  function jumpTo(targetFraction: number) {
+    if (!simulation) return;
+    const clamped = Math.min(1, Math.max(0, targetFraction));
+    const targetSec = Math.round(clamped * 60);
+    millis.current = targetSec * 1000;
+    anchor.current = Date.now() - millis.current;
+    time(targetSec);
+  }
   return {
     paused,
     pause,
@@ -115,7 +124,11 @@ export function useHike(trail: Trail, active: boolean) {
     seconds,
     track,
     rocks,
+    rockPhotos,
     scan,
+    attachPhoto: (name: string, uri: string) =>
+      setRockPhotos((prev) => ({ ...prev, [name]: uri })),
+    jumpTo,
     fraction,
     retry: () => retry((n) => n + 1),
     miles: simulation ? trail.distance_mi * fraction : miles,

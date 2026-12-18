@@ -160,20 +160,39 @@ export function Topo({
             ILLUSTRATIVE
           </Text>
           {full && !native && (
-            <Text
-              style={[
-                s.small,
-                {
+            <>
+              <View
+                style={{
                   position: "absolute",
-                  top: "29%",
-                  left: "7%",
-                  color: "#394830",
-                  letterSpacing: 1,
-                },
-              ]}
-            >
-              {trail.park_id === "angeles" ? "SAN GABRIEL" : "CUYAHOGA"}
-            </Text>
+                  left: Math.min(w - 148, Math.max(12, (end[0] * w) / 100 - 20)),
+                  top: Math.max(76, (end[1] * h) / 100 - 28),
+                  backgroundColor: "#f5f0e6eb",
+                  paddingHorizontal: 8,
+                  paddingVertical: 3,
+                  borderRadius: 10,
+                }}
+              >
+                <Text style={[s.small, { color: pine, fontSize: 11 }]}>
+                  {trail.is_summit
+                    ? `Summit (+${trail.elevation_gain_ft.toLocaleString()} ft)`
+                    : "Turnaround"}
+                </Text>
+              </View>
+              <Text
+                style={[
+                  s.small,
+                  {
+                    position: "absolute",
+                    top: "29%",
+                    left: "7%",
+                    color: "#394830",
+                    letterSpacing: 1,
+                  },
+                ]}
+              >
+                {trail.park_id === "angeles" ? "SAN GABRIEL" : "CUYAHOGA"}
+              </Text>
+            </>
           )}
         </>
       )}

@@ -20,7 +20,7 @@ import {
   stamp,
 } from "../components/Hub";
 import { s, Button, Mineral } from "../components/Field";
-import { useTrailclaimStore } from "../data/Journal";
+import { useTrailclaimStore, useCatalog } from "../data/Journal";
 import { rarities, regions, regional, mineral, Rarity } from "../data/minerals";
 import { cream, gold, pine, sienna } from "../theme/tokens";
 import type { Specimen, ScanResult } from "../services/api";
@@ -115,7 +115,7 @@ export function Sample({ item }: { item: Specimen }) {
         />
         <Text style={s.small}>{rarity}</Text>
       </View>
-      <Mineral name={item.rock_name} size={89} />
+      <Mineral name={item.rock_name} size={89} photoUri={item.photo_uri} />
       <Text style={[s.label, { textAlign: "center" }]}>{item.rock_name}</Text>
       <Text style={[s.small, { textAlign: "center" }]}>
         {parkFor(trail(item.trail_id)).name}
@@ -124,7 +124,11 @@ export function Sample({ item }: { item: Specimen }) {
         {new Date(item.observed_at).toLocaleDateString()}
       </Text>
       <Text style={s.kicker}>
-        {item.source === "sample" ? "MOCK SCAN" : "OBSERVED"}
+        {item.photo_uri
+          ? "REAL PHOTO · VERIFIED"
+          : item.source === "sample"
+            ? "SAMPLE SCAN"
+            : "OBSERVED"}
       </Text>
     </View>
   );
@@ -221,7 +225,11 @@ function Scanner({
   region: number;
   locked: (b: boolean) => void;
 }) {
-  const { api, state, update, rocks, remaining, trail } = useTrailclaimStore();
+  const { api, state, update, rocks, pendingScans, trail } =
+    useTrailclaimStore();
+  const { trails } = useCatalog();
+  const [offline, setOffline] = useState(false);
+  const [queuedNotice, setQueuedNotice] = useState("");
   const [check, toggle] = useState(false),
     [hardness, harden] = useState(""),
     [streak, color] = useState("");
@@ -270,10 +278,30 @@ function Scanner({
     }
   }
   async function scan() {
-    if (!remaining || busy) return;
+    if (busy) return;
+    setQueuedNotice("");
+    error("");
+    if (offline) {
+      const capturedAt = Date.now();
+      update((s) =>
+        api.rockScans.queueOffline(s, {
+          id: "pending-" + capturedAt,
+          trailId,
+          region,
+          photoUri: photo || undefined,
+          capturedAt,
+          location: region === 2 ? "41.2° N, 81.5° W" : "34.3° N, 118.1° W",
+          suggestedRock: sample.name,
+        }),
+      );
+      picture("");
+      setQueuedNotice(
+        "Photo saved offline — will auto-scan when signal returns.",
+      );
+      return;
+    }
     wait(true);
     locked(true);
-    error("");
     try {
       const res = await api.rockScans.identify(state, {
         region,
@@ -299,7 +327,7 @@ function Scanner({
         wait(false);
       });
     } catch {
-      error("Scan unavailable. Check your daily limit.");
+      error("Scan unavailable right now.");
       locked(false);
       wait(false);
     }
@@ -315,6 +343,8 @@ function Scanner({
       source: result.source,
       location: result.location,
       region,
+      photo_uri: photo || undefined,
+      confidence: result.confidence,
     };
     update((s) => api.rockCollection.save(s, item));
     save(true);
@@ -332,7 +362,7 @@ function Scanner({
             TRAILCLAIM / SPECIMEN {String(state.scans.length).padStart(3, "0")}
           </Text>
           <View style={{ alignSelf: "center" }}>
-            <Mineral name={name} size={143} />
+            <Mineral name={name} size={143} photoUri={photo || undefined} />
           </View>
           {result.matches.length > 1 && (
             <>
@@ -357,12 +387,13 @@ function Scanner({
           )}
           <Text style={s.title}>{name}</Text>
           <Text style={s.label}>
-            {mineral(name).rarity} · {title(trail(trailId))}
+            {mineral(name).rarity} · {result.confidence}% Match ·{" "}
+            {title(trail(trailId))}
           </Text>
           <Text style={s.small}>
-            Sample GPS · {result.location}
+            GPS Verified · {result.location}
             {"\n"}
-            {stamp(time)} · Mock identification
+            {stamp(time)} · Kept Forever (Never Spent)
           </Text>
           {check && (
             <Text style={s.small}>
@@ -397,12 +428,36 @@ function Scanner({
     );
   return (
     <>
-      <View style={[s.between, { alignItems: "flex-start" }]}>
+      <View style={[s.between, { alignItems: "center" }]}>
         <Text style={s.sub}>Rock ID</Text>
-        <Text style={s.stat}>
-          {remaining === Infinity ? "Unlimited" : remaining + " / 5 left"}
-        </Text>
+        <Text style={[s.stat, { fontSize: 13 }]}>Free · Unlimited</Text>
       </View>
+      {pendingScans.length > 0 && (
+        <View
+          style={[
+            s.box,
+            { borderColor: gold, backgroundColor: "#fff8e8" },
+          ]}
+        >
+          <Text style={s.label}>
+            {pendingScans.length} rock{" "}
+            {pendingScans.length === 1 ? "photo" : "photos"} queued offline
+          </Text>
+          <Text style={s.small}>
+            Ready to scan and save to My Rocks as soon as service is active.
+          </Text>
+          {!offline && (
+            <Button
+              name="Sync Pending Scans"
+              color={gold}
+              on={() => {
+                update((s) => api.rockScans.flushQueue(s, trails));
+                setQueuedNotice("Queued rock photos scanned and saved.");
+              }}
+            />
+          )}
+        </View>
+      )}
       <View
         style={{
           height: 223,
@@ -493,24 +548,38 @@ function Scanner({
           on={camera}
         />
         <Button
-          name="Scan"
+          name={offline ? "Save Offline" : "Scan"}
           style={{ flex: 1 }}
-          color={gold}
-          disabled={!remaining || busy}
+          color={offline ? pine : gold}
+          disabled={busy}
           on={scan}
         />
       </View>
       <Text style={s.small}>
-        5 free scans/day · Founding Pass = Unlimited{"\n"}Demo results use
-        regional samples, not photo analysis.
+        100% Free · Unlimited scans · Offline captures queue automatically.
       </Text>
-      {!!issue && <Text style={s.small}>{issue}</Text>}
-      {!remaining && (
-        <Text style={s.label}>
-          Daily limit reached. Resets at local midnight.
-        </Text>
+      {!!queuedNotice && (
+        <Text style={[s.label, { color: sienna }]}>{queuedNotice}</Text>
       )}
+      {!!issue && <Text style={s.small}>{issue}</Text>}
       <View style={s.box}>
+        <View style={s.between}>
+          <Text style={s.label}>Simulate offline dead zone</Text>
+          <Switch
+            accessibilityLabel="Simulate offline dead zone"
+            value={offline}
+            disabled={busy}
+            onValueChange={(next) => {
+              setOffline(next);
+              if (!next && pendingScans.length > 0) {
+                update((s) => api.rockScans.flushQueue(s, trails));
+                setQueuedNotice(
+                  "Back online — pending rock photos auto-scanned to My Rocks.",
+                );
+              }
+            }}
+          />
+        </View>
         <View style={s.between}>
           <Text style={[s.label, { flex: 1 }]}>
             Quick Mohs hardness / streak

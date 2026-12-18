@@ -75,10 +75,14 @@ function useStore(initial: Snapshot, writable: boolean, onError: () => void) {
     done,
     peaks,
     rocks: state.real_rock_collection,
+    pendingScans: state.pending_rock_scans ?? [],
+    offlinePacks: state.offline_packs ?? [],
     remaining: api.rockScans.remaining(state),
     reports: api.conditions.recent(state, Math.max(now, Date.now())),
     choosePark: (id: string) =>
       set((s) => (s.parkId === id ? s : api.claims.selectPark(s, id))),
+    downloadPack: (trailId: string) =>
+      set((s) => api.offlinePacks.toggle(s, trailId)),
     add: (o: Outing) => set((s) => api.claims.record(s, o)),
     update: (action: (s: Snapshot) => Snapshot) => set(action),
   };

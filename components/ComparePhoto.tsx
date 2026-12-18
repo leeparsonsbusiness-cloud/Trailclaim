@@ -2,7 +2,7 @@ import * as Picker from "expo-image-picker";
 import { useState } from "react";
 import { Image, Text, Platform, View } from "react-native";
 import { Button, s } from "./Field";
-export function ComparePhoto() {
+export function ComparePhoto({ onPick }: { onPick?: (uri: string) => void } = {}) {
   const [uri, set] = useState("");
   const [error, warn] = useState(false);
   async function choose(camera: boolean) {
@@ -16,7 +16,10 @@ export function ComparePhoto() {
         ? Picker.launchCameraAsync
         : Picker.launchImageLibraryAsync;
       const res = await launch({ mediaTypes: ["images"], quality: 0.7 });
-      if (!res.canceled) set(res.assets[0].uri);
+      if (!res.canceled) {
+        set(res.assets[0].uri);
+        onPick?.(res.assets[0].uri);
+      }
     } catch {
       warn(true);
     }

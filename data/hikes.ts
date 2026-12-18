@@ -8,6 +8,7 @@ export type Outing = {
   gain: number;
   seconds: number;
   rocks: string[];
+  rockPhotos?: Record<string, string>;
   simulation: boolean;
   recorded: boolean;
   track: Point[];
@@ -182,4 +183,5 @@ export type CardInfo = {
   park: string;
   stats: string;
   badge: string;
+  parkSummary?: string;
 };

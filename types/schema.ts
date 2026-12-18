@@ -29,6 +29,7 @@ export interface RealRockCollection {
   trail_id: string;
   rock_name: string;
   observed_at: string;
+  photo_uri?: string;
 }
 export interface GameInventory {
   user_id: string;

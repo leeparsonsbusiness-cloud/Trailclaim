@@ -124,13 +124,10 @@ function ProfileScreen(p: Props) {
       {settings && (
         <View style={s.box}>
           <Text style={s.sub}>Settings</Text>
-          <Text style={s.label}>
-            Founding Pass ·{" "}
-            {api.membership.foundingPass(state) ? "Active" : "Preview only"}
-          </Text>
+          <Text style={s.label}>Trailclaim Free Edition · Active</Text>
           <Text style={s.small}>
-            Free plan · 5 scans/day. Unlimited scans with the future pass.
-            Purchases are unavailable.
+            Unlimited Rock ID, offline trail packs, and live GPS claims are free
+            for all hikers.
           </Text>
           <Button name="Done" on={() => show(false)} />
         </View>

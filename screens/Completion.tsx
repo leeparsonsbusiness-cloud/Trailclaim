@@ -8,11 +8,12 @@ import {
   Platform,
 } from "react-native";
 import { LinearGradient } from "expo-linear-gradient";
-import { cream, pine, gold, serif } from "../theme/tokens";
+import { cream, pine, gold, serif, mono, ui } from "../theme/tokens";
 import { Outing, parkFor, scene, title, elapsed } from "../data/hikes";
 import { useTrailclaimStore } from "../data/Journal";
 import { s, Rocks, Stats, Button } from "../components/Field";
 import { Topo } from "../components/Topo";
+import { Brand } from "../components/Brand";
 import { exportCard } from "../components/exportCard";
 
 export function Completion({
@@ -49,6 +50,9 @@ export function Completion({
     ["Time", elapsed(e.seconds)],
   ];
   const park = parkFor(t).name;
+  const deltaPct = Math.max(0, after - before);
+  const rockLabel = e.rocks.length === 1 ? "ROCK" : "ROCKS";
+  const parkSummary = `${after}% PARK CLAIMED · ${e.rocks.length} ${rockLabel} LOGGED`;
   async function send() {
     if (!card.current) return;
     set("");
@@ -59,11 +63,12 @@ export function Completion({
         park,
         stats:
           e.miles.toFixed(2) +
-          " mi · +" +
+          " MI  |  +" +
           e.gain +
-          " ft · " +
+          " FT  |  " +
           elapsed(e.seconds),
         badge: badge + " · " + tag,
+        parkSummary,
       });
       set(Platform.OS === "web" ? "PNG downloaded." : "Share sheet opened.");
     } catch {
@@ -78,6 +83,7 @@ export function Completion({
           justifyContent: "center",
           padding: 18,
           gap: 16,
+          backgroundColor: cream,
         }}
       >
         <View
@@ -87,37 +93,130 @@ export function Completion({
             aspectRatio: 4 / 5,
             width: "100%",
             backgroundColor: pine,
-            overflow: "hidden",
-            justifyContent: "space-between",
-            padding: 18,
+            padding: 12,
           }}
         >
-          <Image
-            source={scene(t).image}
-            style={[s.photo, { left: 0, top: 0 }]}
-          />
-          <LinearGradient
-            colors={["#091810ad", "transparent", "#081c15fa"]}
-            style={s.photo}
-          />
-          <Text style={{ fontFamily: serif, fontSize: 24, color: cream }}>
-            Trailclaim
-          </Text>
-          <View style={{ gap: 8 }}>
-            <Text style={[s.kicker, { color: "#ffda73" }]}>
-              {badge} · {tag}
-            </Text>
-            <Text numberOfLines={2} style={[s.title, { color: cream }]}>
-              {title(t)}
-            </Text>
-            <Text style={[s.small, { color: cream }]}>{park}</Text>
-            <Text style={[s.label, { color: cream }]}>
-              {e.miles.toFixed(2)} mi · +{e.gain} ft · {elapsed(e.seconds)}
-            </Text>
+          <View
+            style={{
+              flex: 1,
+              borderWidth: 1.5,
+              borderColor: gold,
+              justifyContent: "space-between",
+              paddingBottom: 14,
+            }}
+          >
+            <View style={{ paddingHorizontal: 14, paddingTop: 12 }}>
+              <Text
+                style={{
+                  fontFamily: ui,
+                  color: cream,
+                  fontSize: 11,
+                  letterSpacing: 1.5,
+                }}
+              >
+                {t.is_summit ? "SUMMIT CLAIM CARD" : "TRAIL CLAIM CARD"}
+              </Text>
+            </View>
+            <View style={{ height: "48%", width: "100%", overflow: "hidden" }}>
+              <Image
+                source={scene(t).image}
+                style={{ width: "100%", height: "100%" }}
+              />
+              <LinearGradient
+                colors={["transparent", "#081c1544"]}
+                style={s.photo}
+              />
+            </View>
+            <View style={{ paddingHorizontal: 16, gap: 10 }}>
+              <Text
+                numberOfLines={2}
+                style={{
+                  fontFamily: serif,
+                  fontSize: 19,
+                  lineHeight: 24,
+                  color: cream,
+                  textAlign: "center",
+                }}
+              >
+                {title(t).toUpperCase()} · +{t.elevation_gain_ft.toLocaleString()} FT
+              </Text>
+              <View style={{ height: 1, backgroundColor: gold }} />
+              <View style={s.between}>
+                <View style={{ alignItems: "center", flex: 1 }}>
+                  <Text
+                    style={{
+                      fontFamily: mono,
+                      fontVariant: ["tabular-nums"],
+                      fontSize: 16,
+                      color: cream,
+                    }}
+                  >
+                    {e.miles.toFixed(2)} MI
+                  </Text>
+                  <Text style={[s.small, { color: "#b6c2b8", fontSize: 9 }]}>
+                    DISTANCE
+                  </Text>
+                </View>
+                <View style={{ alignItems: "center", flex: 1 }}>
+                  <Text
+                    style={{
+                      fontFamily: mono,
+                      fontVariant: ["tabular-nums"],
+                      fontSize: 16,
+                      color: cream,
+                    }}
+                  >
+                    +{e.gain} FT
+                  </Text>
+                  <Text style={[s.small, { color: "#b6c2b8", fontSize: 9 }]}>
+                    ELEVATION GAIN
+                  </Text>
+                </View>
+                <View style={{ alignItems: "center", flex: 1 }}>
+                  <Text
+                    style={{
+                      fontFamily: mono,
+                      fontVariant: ["tabular-nums"],
+                      fontSize: 16,
+                      color: cream,
+                    }}
+                  >
+                    {elapsed(e.seconds)}
+                  </Text>
+                  <Text style={[s.small, { color: "#b6c2b8", fontSize: 9 }]}>
+                    TIME
+                  </Text>
+                </View>
+              </View>
+              <View style={{ height: 1, backgroundColor: gold }} />
+              <Text
+                style={{
+                  fontFamily: mono,
+                  fontSize: 11,
+                  color: cream,
+                  textAlign: "center",
+                }}
+              >
+                {parkSummary}
+              </Text>
+            </View>
+            <View style={[s.between, { paddingHorizontal: 14 }]}>
+              <Text
+                style={{
+                  fontFamily: mono,
+                  fontSize: 10,
+                  color: "#b6c2b8",
+                }}
+              >
+                01 / {tag}
+              </Text>
+              <Brand small />
+            </View>
           </View>
         </View>
         <Button
-          name={Platform.OS === "web" ? "Download PNG" : "Share image"}
+          name={Platform.OS === "web" ? "Download 4:5 PNG" : "Share Claim Card"}
+          color={gold}
           on={send}
         />
         {!!message && <Text style={s.small}>{message}</Text>}
@@ -154,10 +253,19 @@ export function Completion({
         {!e.recorded && (
           <View style={{ gap: 8 }}>
             <View style={s.between}>
-              <Text style={s.label}>Local park progress</Text>
-              <Text style={s.stat}>
-                {before}% → {after}%
+              <Text style={s.label}>
+                {park}: {before}% → {after}%
               </Text>
+              <View
+                style={[
+                  s.pill,
+                  { backgroundColor: "#efe7d3", paddingVertical: 4 },
+                ]}
+              >
+                <Text style={[s.small, { color: pine }]}>
+                  +{deltaPct}% Territory
+                </Text>
+              </View>
             </View>
             <View
               style={{
@@ -183,18 +291,25 @@ export function Completion({
         <Stats items={items} />
         <View style={s.line} />
         <Text style={s.sub}>
-          {e.rocks.length ? "Rock observations" : "Rocks along this trail"}
+          {e.rocks.length
+            ? "Added to Your Rock Collection"
+            : "Rocks along this trail"}
         </Text>
         <Rocks
           names={e.rocks.length ? e.rocks : t.expected_rocks.slice(0, 3)}
+          photos={e.rockPhotos}
         />
         <Text style={s.small}>
           {!e.rocks.length
-            ? "No rocks logged. Showing field guide samples. "
-            : ""}
-          Local journal only · No verified trail credit.
+            ? "No rocks scanned on this hike. Showing field guide samples. "
+            : "Kept Forever • Separate from Game Inventory. "}
+          {e.simulation ? "Demo mode" : "Local GPS journal"}.
         </Text>
-        <Button name="Share card · 4:5" on={() => share(true)} color={gold} />
+        <Button
+          name="Share Claim Card"
+          on={() => share(true)}
+          color={gold}
+        />
         <Button name="Return to Territory" on={back} />
       </View>
     </ScrollView>

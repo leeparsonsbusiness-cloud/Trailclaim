@@ -249,9 +249,19 @@ function Messages({ close, start }: { close: () => void; start: string }) {
     </Sheet>
   );
 }
-function Feed({ chat }: { chat: (id: string) => void }) {
+function Feed({
+  chat,
+  openEvents,
+}: {
+  chat: (id: string) => void;
+  openEvents: () => void;
+}) {
   const [form, open] = useState(false);
-  const { reports, trail, park, registry } = useTrailclaimStore();
+  const { reports, trail, park, registry, state, api, update } =
+    useTrailclaimStore();
+  const { events } = useCatalog();
+  const featured = events[0];
+  const going = featured ? state.going.includes(featured.id) : false;
   return (
     <>
       <View style={s.between}>
@@ -263,6 +273,38 @@ function Feed({ chat }: { chat: (id: string) => void }) {
           <Text style={[s.small, { color: cream }]}>+ Log Condition</Text>
         </Pressable>
       </View>
+      {featured && (
+        <View
+          style={[
+            s.box,
+            { backgroundColor: sienna, borderColor: sienna, gap: 8 },
+          ]}
+        >
+          <Text style={[s.small, { color: cream, opacity: 0.9 }]}>
+            Upcoming Meetup · Hosted by {featured.host}
+          </Text>
+          <Text style={[s.sub, { color: cream }]}>{featured.name}</Text>
+          <View style={s.between}>
+            <Text style={[s.small, { color: cream, flex: 1 }]}>
+              {featured.count + Number(going)} attending · {featured.detail}
+            </Text>
+            <Pressable
+              accessibilityRole="button"
+              onPress={() => update((s) => api.events.rsvp(s, featured.id))}
+              style={[s.pill, { backgroundColor: cream }]}
+            >
+              <Text style={[s.label, { color: pine }]}>
+                {going ? "✓ Going" : "RSVP"}
+              </Text>
+            </Pressable>
+          </View>
+          <Pressable onPress={openEvents}>
+            <Text style={[s.small, { color: cream, textDecorationLine: "underline" }]}>
+              See all Events →
+            </Text>
+          </Pressable>
+        </View>
+      )}
       <Text style={s.label}>Live Trail Conditions (24h)</Text>
       <ScrollView
         horizontal
@@ -437,7 +479,7 @@ export function CampfireHubScreen(p: Props) {
       }
     >
       {tab === 0 ? (
-        <Feed chat={open} />
+        <Feed chat={open} openEvents={() => pick(1)} />
       ) : tab === 1 ? (
         <Events chat={open} />
       ) : (

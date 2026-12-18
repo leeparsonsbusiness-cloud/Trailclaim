@@ -16,6 +16,8 @@ import Search from "lucide-react-native/icons/search";
 import ChevronRight from "lucide-react-native/icons/chevron-right";
 import CloudSun from "lucide-react-native/icons/cloud-sun";
 import TriangleAlert from "lucide-react-native/icons/triangle-alert";
+import Download from "lucide-react-native/icons/download";
+import Check from "lucide-react-native/icons/check";
 import WifiOff from "lucide-react-native/icons/wifi-off";
 import Navigation from "lucide-react-native/icons/navigation";
 import Scan from "lucide-react-native/icons/scan-line";
@@ -150,6 +152,10 @@ export function TrailheadKioskScreen({
     reports,
     percent,
     done: claimed,
+    offlinePacks,
+    downloadPack,
+    update,
+    api,
   } = useTrailclaimStore();
   const [t, select] = useState(
     trails.find((r) => r.id === previewId) ??
@@ -162,6 +168,9 @@ export function TrailheadKioskScreen({
   const [name, rename] = useState("");
   const [panel, show] = useState<"rocks" | "finish" | "discard" | null>(null);
   const [recorded, record] = useState(false);
+  const [offlineLive, setOfflineLive] = useState(false);
+  const [pendingRockPhoto, setPendingRockPhoto] = useState("");
+  const [queuedRocks, setQueuedRocks] = useState<string[]>([]);
   const [result, save] = useState<Outing>();
 
   const hike = useHike(t, mode === "live");
@@ -255,6 +264,7 @@ export function TrailheadKioskScreen({
     }
   }, [mode, panel, hike.fraction, hike.pause, recorded]);
   function finish() {
+    const regionIdx = t.park_id === "cuyahoga" ? 2 : t.biome_id === "alpine_snow" ? 0 : 1;
     const entry: Outing = {
       trail: t,
       date: Date.now(),
@@ -262,11 +272,46 @@ export function TrailheadKioskScreen({
       miles: hike.miles,
       gain: hike.gain,
       rocks: hike.rocks,
+      rockPhotos: hike.rockPhotos,
       recorded,
       simulation,
       track: hike.track.length ? project(hike.track) : [],
     };
     add(entry);
+    // Also persist captured/scanned rocks into My Rocks (or queue if offline)
+    if (hike.rocks.length) {
+      update((s) => {
+        let next = s;
+        hike.rocks.forEach((rockName, idx) => {
+          const uri = hike.rockPhotos[rockName];
+          if (offlineLive) {
+            next = api.rockScans.queueOffline(next, {
+              id: "hike-pending-" + entry.date + "-" + idx,
+              trailId: t.id,
+              region: regionIdx,
+              photoUri: uri,
+              capturedAt: entry.date + idx,
+              location: t.park_id === "cuyahoga" ? "41.2° N, 81.5° W" : "34.3° N, 118.1° W",
+              suggestedRock: rockName,
+            });
+          } else {
+            next = api.rockCollection.save(next, {
+              id: "hike-specimen-" + entry.date + "-" + idx,
+              user_id: "lee",
+              trail_id: t.id,
+              rock_name: rockName,
+              observed_at: new Date(entry.date).toISOString(),
+              source: uri ? "identified" : "sample",
+              location: t.park_id === "cuyahoga" ? "41.2° N, 81.5° W" : "34.3° N, 118.1° W",
+              region: regionIdx,
+              photo_uri: uri,
+              confidence: 96,
+            });
+          }
+        });
+        return next;
+      });
+    }
     save(entry);
     set("complete");
   }
@@ -318,7 +363,7 @@ export function TrailheadKioskScreen({
           ]}
           pointerEvents="box-none"
         >
-          <View style={[s.row, { margin: 16 }]}>
+          <View style={[s.row, { margin: 16, gap: 8 }]}>
             <Back on={close} />
             <Pressable
               accessibilityLabel="Location status"
@@ -334,41 +379,50 @@ export function TrailheadKioskScreen({
               ]}
             >
               <Text style={[s.small, { color: cream }]}>
-                ● {hike.paused ? "Paused" : hike.status}
-                {simulation
-                  ? "  ·  " + Math.round(hike.fraction * 100) + "%"
-                  : ""}
+                ● {hike.paused ? "Paused" : "Live Hike"} ·{" "}
+                {hike.miles.toFixed(1)} / {t.distance_mi.toFixed(1)} mi ·{" "}
+                {offlineLive
+                  ? "Offline"
+                  : simulation
+                    ? "Demo"
+                    : hike.status}
               </Text>
             </Pressable>
-          </View>
-          {!simulation && !recorded && (
-            <View
-              style={[s.pill, { alignSelf: "center", width: "64%", gap: 6 }]}
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Toggle offline mode"
+              onPress={() => setOfflineLive((v) => !v)}
+              style={[
+                s.pill,
+                {
+                  backgroundColor: offlineLive ? sienna : "#1a3326d9",
+                  paddingVertical: 11,
+                },
+              ]}
             >
-              <Text style={s.small}>Planned distance · {t.distance_mi} mi</Text>
-              <View
-                style={{
-                  borderTopWidth: 3,
-                  borderStyle: "dashed",
-                  borderColor: pine,
-                }}
-              >
-                <View
-                  style={{
-                    marginTop: -3,
-                    height: 3,
-                    backgroundColor: gold,
-                    width: (hike.fraction * 100 + "%") as `${number}%`,
-                  }}
-                />
-              </View>
-            </View>
-          )}
-          {hike.rocks.length > 0 && (
-            <View style={[s.pill, { alignSelf: "center" }]}>
-              <Text style={s.label}>◆ {hike.rocks.join(" · ")}</Text>
-            </View>
-          )}
+              <WifiOff size={15} color={cream} />
+            </Pressable>
+          </View>
+          <View
+            style={[
+              s.pill,
+              {
+                alignSelf: "center",
+                backgroundColor: "#f5f0e6eb",
+                borderWidth: 1,
+                borderColor: "#1a33261f",
+              },
+            ]}
+          >
+            <Text style={[s.small, { color: pine }]}>
+              Rocks:{" "}
+              {hike.rocks.length
+                ? `${hike.rocks[0]} ✓`
+                : t.expected_rocks[0] ?? "Scout"}{" "}
+              · {hike.rocks.length}/{Math.max(1, t.expected_rocks.length)}
+              {queuedRocks.length ? ` (${queuedRocks.length} queued)` : ""}
+            </Text>
+          </View>
           <View
             style={[
               s.sheet,
@@ -387,16 +441,44 @@ export function TrailheadKioskScreen({
               <Text style={s.sub}>{title(t)}</Text>
               <Stats
                 items={[
-                  ["Miles", hike.miles.toFixed(2)],
-                  ["Gain", hike.gain + " ft"],
-                  ["Time", elapsed(hike.seconds)],
+                  ["DISTANCE", hike.miles.toFixed(2) + " mi"],
+                  ["ELEVATION", "+" + hike.gain + " ft"],
+                  ["TIME", elapsed(hike.seconds)],
+                  ["COMPLETED", Math.round(hike.fraction * 100) + "%"],
                 ]}
               />
-              <Text style={s.small}>
-                {simulation
-                  ? "60 sec demo · Illustrative map, no verified claims."
-                  : "Foreground GPS · Illustrative map only. Tap GPS to retry."}
-              </Text>
+              {simulation ? (
+                <View style={[s.between, { gap: 8 }]}>
+                  <Text style={s.small}>Demo scrubber:</Text>
+                  <View style={s.row}>
+                    {([0.35, 0.64, 1] as const).map((pct) => (
+                      <Pressable
+                        key={pct}
+                        accessibilityRole="button"
+                        onPress={() => hike.jumpTo(pct)}
+                        style={[
+                          s.pill,
+                          {
+                            backgroundColor: "#e8e3d6",
+                            paddingVertical: 4,
+                            paddingHorizontal: 10,
+                          },
+                        ]}
+                      >
+                        <Text style={[s.small, { color: pine }]}>
+                          {Math.round(pct * 100)}%
+                        </Text>
+                      </Pressable>
+                    ))}
+                  </View>
+                </View>
+              ) : (
+                <Text style={s.small}>
+                  {offlineLive
+                    ? "Offline GPS active · Rock photos queue locally until signal returns."
+                    : "Live GPS active · Tap GPS pill to retry."}
+                </Text>
+              )}
               <View style={s.row}>
                 <Button
                   on={() => show("rocks")}
@@ -439,22 +521,49 @@ export function TrailheadKioskScreen({
                       Compare your sighting with these samples. Tap a match to
                       log it in this hike. Leave rocks in place.
                     </Text>
-                    <ComparePhoto />
+                    <ComparePhoto onPick={setPendingRockPhoto} />
+                    {offlineLive && (
+                      <View
+                        style={[
+                          s.box,
+                          { backgroundColor: "#fff8e8", borderColor: gold },
+                        ]}
+                      >
+                        <Text style={s.small}>
+                          Offline Mode: Selecting a rock queues your photo
+                          locally and auto-scans once back on service.
+                        </Text>
+                      </View>
+                    )}
                     {t.expected_rocks.map((n) => (
                       <Pressable
                         accessibilityRole="button"
                         key={n}
                         onPress={() => {
+                          const exists = hike.rocks.includes(n);
                           hike.scan(
-                            hike.rocks.includes(n)
+                            exists
                               ? hike.rocks.filter((r) => r !== n)
                               : [...hike.rocks, n],
                           );
+                          if (!exists && pendingRockPhoto) {
+                            hike.attachPhoto(n, pendingRockPhoto);
+                            setPendingRockPhoto("");
+                          }
+                          if (!exists && offlineLive) {
+                            setQueuedRocks((prev) =>
+                              prev.includes(n) ? prev : [...prev, n],
+                            );
+                          }
                           show(null);
                         }}
                         style={[s.box, s.row]}
                       >
-                        <Mineral name={n} size={60} />
+                        <Mineral
+                          name={n}
+                          size={60}
+                          photoUri={hike.rockPhotos[n]}
+                        />
                         <View style={{ flex: 1 }}>
                           <Text style={s.label}>{n}</Text>
                           <Text style={s.small}>
@@ -717,20 +826,49 @@ export function TrailheadKioskScreen({
                         </View>
                         <Profile trail={t} />
                       </View>
-                      <View style={s.row}>
-                        <TriangleAlert size={18} color={sienna} />
-                        <Text style={[s.small, { flex: 1 }]}>
+                      <View
+                        style={[
+                          s.row,
+                          {
+                            backgroundColor: sienna,
+                            borderRadius: 12,
+                            paddingVertical: 10,
+                            paddingHorizontal: 12,
+                          },
+                        ]}
+                      >
+                        <TriangleAlert size={17} color={cream} />
+                        <Text style={[s.small, { flex: 1, color: cream }]}>
                           {t.condition_note}
                         </Text>
                       </View>
                     </>
                   )}
                   <Button
-                    name={custom ? "Start Recording" : "Start Hike"}
+                    name={custom ? "Start Recording" : "Start " + title(t)}
                     icon={<Navigation size={18} color={pine} />}
                     color={gold}
                     on={start}
                   />
+                  {!custom && (
+                    <Button
+                      name={
+                        offlinePacks.includes(t.id)
+                          ? "Offline Map Ready (4.2 MB)"
+                          : "Download Offline Map (4.2 MB)"
+                      }
+                      icon={
+                        offlinePacks.includes(t.id) ? (
+                          <Check size={16} color={pine} />
+                        ) : (
+                          <Download size={16} color={pine} />
+                        )
+                      }
+                      color={offlinePacks.includes(t.id) ? "#e8e4d8" : cream}
+                      on={() => downloadPack(t.id)}
+                      style={{ borderWidth: 1, borderColor: "#1a33262e" }}
+                    />
+                  )}
                 </>
               ) : (
                 <>

@@ -1,7 +1,12 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { parks, trails } from "../../data/seed";
 import { regional } from "../../data/minerals";
-import type { TrailclaimAPI, Snapshot, VerifiedEntry } from "./index";
+import type {
+  TrailclaimAPI,
+  Snapshot,
+  VerifiedEntry,
+  PendingRockScan,
+} from "./index";
 const key = "trailclaim:local:v3";
 const day = 86400000;
 const ago = (n: number) => Date.now() - n * day;
@@ -40,16 +45,8 @@ function fixture(
     seconds: minutes * 60,
   };
 }
-const remaining = (state: Snapshot) =>
-  state.pass
-    ? Infinity
-    : Math.max(
-        0,
-        5 -
-          state.scans.filter(
-            (t) => new Date(t).toDateString() === new Date().toDateString(),
-          ).length,
-      );
+// App is 100% free during the initial growth window — unlimited scans for all hikers.
+const remaining = (_state: Snapshot) => Infinity;
 function allowed(s: Snapshot, id: string) {
   return (
     id === "crew" ||
@@ -61,7 +58,13 @@ function allowed(s: Snapshot, id: string) {
 export const local: TrailclaimAPI = {
   async load(parkId) {
     const saved = await AsyncStorage.getItem(key);
-    if (saved) return { createdAt: Date.now(), ...JSON.parse(saved) };
+    if (saved)
+      return {
+        createdAt: Date.now(),
+        pending_rock_scans: [],
+        offline_packs: [],
+        ...JSON.parse(saved),
+      };
     const previous = JSON.parse(
       (await AsyncStorage.getItem("trailclaim:field-journal:v1")) ?? "[]",
     );
@@ -76,9 +79,11 @@ export const local: TrailclaimAPI = {
       parkId,
       history: [],
       scans: [],
-      pass: false,
+      pass: true,
       going: [],
       real_rock_collection: [],
+      pending_rock_scans: [],
+      offline_packs: [],
       registry: [
         fixture("Maya", "baden-powell", 0.04, 261),
         fixture("Deborah", "ledges", 0.1, 49),
@@ -186,27 +191,69 @@ export const local: TrailclaimAPI = {
   },
   rockScans: {
     remaining,
+    queueOffline: (s, scan) => ({
+      ...s,
+      pending_rock_scans: [scan, ...s.pending_rock_scans],
+    }),
+    flushQueue: (s, catalogTrails) => {
+      if (!s.pending_rock_scans.length) return s;
+      const flushed = s.pending_rock_scans.map((q: PendingRockScan, idx) => {
+        const trail = catalogTrails.find((t) => t.id === q.trailId);
+        const rockName =
+          q.suggestedRock ??
+          trail?.expected_rocks[idx % (trail.expected_rocks.length || 1)] ??
+          regional(q.region)[0]?.name ??
+          "Quartz";
+        return {
+          id: "specimen-" + q.capturedAt + "-" + idx,
+          user_id: "lee",
+          trail_id: q.trailId,
+          rock_name: rockName,
+          observed_at: new Date(q.capturedAt).toISOString(),
+          source: "identified" as const,
+          location: q.location,
+          region: q.region,
+          photo_uri: q.photoUri,
+          confidence: 96,
+        };
+      });
+      return {
+        ...s,
+        pending_rock_scans: [],
+        real_rock_collection: [...flushed, ...s.real_rock_collection],
+      };
+    },
     async identify(s, input) {
-      if (!remaining(s)) throw Error("Daily limit reached");
       const list = regional(input.region);
       const names = list.map((m) => m.name);
       const first =
-        names.includes("Quartz") && s.scans.length === 0
-          ? "Quartz"
-          : (names.find(
-              (n) =>
-                !s.real_rock_collection.some(
-                  (r) => r.region === input.region && r.rock_name === n,
-                ),
-            ) ?? names[s.scans.length % names.length]);
+        input.preferred && names.includes(input.preferred)
+          ? input.preferred
+          : names.includes("Quartz") && s.scans.length === 0
+            ? "Quartz"
+            : (names.find(
+                (n) =>
+                  !s.real_rock_collection.some(
+                    (r) => r.region === input.region && r.rock_name === n,
+                  ),
+              ) ?? names[s.scans.length % names.length]);
       return {
-        source: "sample",
+        source: input.photo ? "identified" : "sample",
+        confidence: input.uncertain ? 78 : 96,
         location: input.region === 2 ? "41.2° N, 81.5° W" : "34.3° N, 118.1° W",
         matches: input.uncertain
           ? [first, names.find((n) => n !== first)!]
           : [first],
       };
     },
+  },
+  offlinePacks: {
+    toggle: (s, trailId) => ({
+      ...s,
+      offline_packs: s.offline_packs.includes(trailId)
+        ? s.offline_packs
+        : [...s.offline_packs, trailId],
+    }),
   },
   rockCollection: {
     save: (s, item) =>
