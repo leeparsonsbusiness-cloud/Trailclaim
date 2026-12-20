@@ -125,7 +125,7 @@ export function Sample({ item }: { item: Specimen }) {
       </Text>
       <Text style={s.kicker}>
         {item.photo_uri
-          ? "REAL PHOTO · VERIFIED"
+          ? "REAL PHOTO"
           : item.source === "sample"
             ? "SAMPLE SCAN"
             : "OBSERVED"}
@@ -387,11 +387,11 @@ function Scanner({
           )}
           <Text style={s.title}>{name}</Text>
           <Text style={s.label}>
-            {mineral(name).rarity} · {result.confidence}% Match ·{" "}
+            {mineral(name).rarity} · Demo match ·{" "}
             {title(trail(trailId))}
           </Text>
           <Text style={s.small}>
-            GPS Verified · {result.location}
+            Sample location · {result.location}
             {"\n"}
             {stamp(time)} · Kept Forever (Never Spent)
           </Text>

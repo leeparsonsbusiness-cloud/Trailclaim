@@ -2,7 +2,7 @@ import { View, Text, Image } from "react-native";
 import Signpost from "lucide-react-native/icons/signpost";
 import Flame from "lucide-react-native/icons/flame";
 import Gem from "lucide-react-native/icons/gem";
-import Mountain from "lucide-react-native/icons/mountain";
+import Flag from "lucide-react-native/icons/flag";
 import Castle from "lucide-react-native/icons/castle";
 import UserRound from "lucide-react-native/icons/user-round";
 import { Pressable, ScrollView } from "react-native";
@@ -138,7 +138,7 @@ function ProfileScreen(p: Props) {
       <Stats
         items={[
           ["Claimed", percent(park.id) + "%"],
-          ["Summits", String(peaks.filter((t) => done(t.id)).length)],
+          ["Completed", String(peaks.filter((t) => done(t.id)).length)],
           ["Rocks", String(rocks.length)],
         ]}
       />
@@ -188,14 +188,16 @@ function ProfileScreen(p: Props) {
     </Hub>
   );
 }
-function SummitsScreen(p: Props) {
-  const { leaders, peaks, verified, history, done } = useTrailclaimStore();
-  const count = peaks.filter((t) => done(t.id)).length;
+function TrailsScreen(p: Props) {
+  const { trails } = useCatalog();
+  const { leaders, verified, history, done, park } = useTrailclaimStore();
+  const parkTrails = trails.filter((t) => t.park_id === park.id);
+  const count = parkTrails.filter((t) => done(t.id)).length;
   const rank = leaders.findIndex(([name]) => name === "Lee") + 1;
   return (
-    <Hub {...p} kind="Summits">
-      <Text style={s.kicker}>ANGELES NATIONAL FOREST</Text>
-      <Text style={s.title}>San Gabriel Mountains</Text>
+    <Hub {...p} kind="Trails">
+      <Text style={s.kicker}>{park.name.toUpperCase()}</Text>
+      <Text style={s.title}>Completed Trails</Text>
       <View style={[s.pill, s.row, { backgroundColor: pine }]}>
         <Crown size={17} color={gold} />
         <Text style={[s.small, { color: cream }]}>
@@ -203,10 +205,10 @@ function SummitsScreen(p: Props) {
         </Text>
       </View>
       <Text style={s.label}>
-        {count} / {peaks.length} Peaks Claimed
+        {count} / {parkTrails.length} Trails Completed
       </Text>
-      <Meter value={(count / peaks.length) * 100} />
-      {peaks.map((t) => {
+      <Meter value={(count / Math.max(1, parkTrails.length)) * 100} />
+      {parkTrails.map((t) => {
         const local = history.find((h) => h.trail.id === t.id);
         const record = verified.find((r) => r.trailId === t.id);
         return (
@@ -221,7 +223,7 @@ function SummitsScreen(p: Props) {
             </Text>
             {local ? (
               <Text style={s.label}>
-                {local.simulation ? "Simulation" : "Unverified GPS"} ·{" "}
+                {local.simulation ? "Demo" : "GPS Recorded"} ·{" "}
                 {new Date(local.date).toLocaleDateString()}
               </Text>
             ) : record ? (
@@ -241,44 +243,61 @@ function SummitsScreen(p: Props) {
   );
 }
 function CastlePreviewScreen(p: Props) {
-  const { park, percent, peaks, done } = useTrailclaimStore();
   return (
-    <ScrollView style={s.body}>
-      <View style={{ aspectRatio: 2, width: "100%" }}>
-        <HeaderImage kind="Castle" />
-        <View style={{ margin: 16, alignSelf: "flex-start" }}>
-          <Back on={p.back} />
-        </View>
-      </View>
+    <View style={{ flex: 1, backgroundColor: pine, justifyContent: "space-between" }}>
+      <HeaderImage kind="Castle" />
       <View
         style={[
-          s.sheet,
-          {
-            marginTop: -36,
-            backgroundColor: "#1a3326ef",
-            marginHorizontal: 14,
-            borderRadius: 22,
-          },
+          s.between,
+          { paddingHorizontal: 18, paddingTop: 18, zIndex: 2 },
         ]}
       >
-        <Text style={[s.kicker, { color: gold }]}>
-          TRAILCLAIM / {p.biome.name.toUpperCase()}
-        </Text>
-        <Text style={[s.title, { color: cream }]}>Your stronghold</Text>
-        <Text style={[s.label, { color: cream, lineHeight: 22 }]}>
-          Phase 3 • In Development — Built from your hiking milestones. Separate
-          from your Real Rock Collection.
-        </Text>
-        <Text style={[s.small, { color: cream }]}>
-          {peaks.filter((t) => done(t.id)).length}{" "}
-          {peaks.filter((t) => done(t.id)).length === 1 ? "peak" : "peaks"} ·{" "}
-          {percent(park.id)}% of {park.name}
+        <Back on={p.back} />
+        <View
+          style={[
+            s.pill,
+            {
+              backgroundColor: "#1a3326e0",
+              borderWidth: 1,
+              borderColor: "#ffffff26",
+            },
+          ]}
+        >
+          <Text style={[s.kicker, { color: cream }]}>TRAILCLAIM • CASTLE</Text>
+        </View>
+        <View style={{ width: 42 }} />
+      </View>
+      <View
+        style={{
+          margin: 16,
+          marginBottom: 26,
+          padding: 22,
+          borderRadius: 24,
+          backgroundColor: "#1a3326de",
+          borderWidth: 1,
+          borderColor: "#ffffff26",
+          gap: 10,
+        }}
+      >
+        <View
+          style={[
+            s.pill,
+            {
+              backgroundColor: "#ffffff14",
+              borderWidth: 1,
+              borderColor: "#ffffff33",
+            },
+          ]}
+        >
+          <Text style={[s.kicker, { color: cream }]}>COMING SOON</Text>
+        </View>
+        <Text style={[s.title, { color: cream }]}>Your Stronghold Awaits</Text>
+        <Text style={[s.label, { color: "#e8e3d6", lineHeight: 21 }]}>
+          Built from your hiking milestones. Separate from your Real Rock
+          Collection.
         </Text>
       </View>
-      <View style={s.sheet}>
-        <Territory />
-      </View>
-    </ScrollView>
+    </View>
   );
 }
 export const destinations = [
@@ -291,7 +310,7 @@ export const destinations = [
   },
   { name: "Campfire", Icon: Flame, Screen: CampfireHubScreen, x: 68, y: 70 },
   { name: "Rocks", Icon: Gem, Screen: RocksScreen, x: 34, y: 53 },
-  { name: "Summit", Icon: Mountain, Screen: SummitsScreen, x: 30, y: 19 },
+  { name: "Trails", Icon: Flag, Screen: TrailsScreen, x: 30, y: 19 },
   { name: "Castle", Icon: Castle, Screen: CastlePreviewScreen, x: 71, y: 35 },
   { name: "Profile", Icon: UserRound, Screen: ProfileScreen, x: 0, y: 0 },
 ] as const;

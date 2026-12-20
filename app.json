@@ -16,7 +16,9 @@
       [
         "expo-location",
         {
-          "locationWhenInUsePermission": "Use your location to trace your hike while Trailclaim is open."
+          "locationWhenInUsePermission": "Use your location to trace your hike while Trailclaim is open.",
+          "locationAlwaysAndWhenInUsePermission": "Keep recording your GPS trail when your phone is locked in your pocket.",
+          "isIosBackgroundLocationEnabled": true
         }
       ],
       [

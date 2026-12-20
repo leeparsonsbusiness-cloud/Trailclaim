@@ -41,60 +41,9 @@ import { s, Button, Back, Rocks, Mineral, Stats } from "../components/Field";
 import { Topo, Profile } from "../components/Topo";
 import { ComparePhoto } from "../components/ComparePhoto";
 import { Completion } from "./Completion";
+import { downloadTrailPack } from "../services/offline/trailPacks";
 
 type Mode = "kiosk" | "search" | "preview" | "record" | "live" | "complete";
-function Board({
-  trail,
-  preview,
-  frame,
-}: {
-  trail: Trail;
-  preview: boolean;
-  frame: React.RefObject<React.ComponentRef<typeof View> | null>;
-}) {
-  const [w, width] = useState(390);
-  return (
-    <View
-      onLayout={(e) => width(e.nativeEvent.layout.width)}
-      style={{ width: "100%", alignItems: "center", height: w * 0.55 }}
-    >
-      <Image
-        resizeMode="stretch"
-        source={require("../assets/kiosk.png")}
-        style={{ width: "103%", height: w * 0.58 }}
-      />
-      <View
-        style={{
-          position: "absolute",
-          width: "63%",
-          top: w * 0.198,
-          height: w * 0.314,
-          overflow: "hidden",
-          borderRadius: 2,
-        }}
-        ref={frame}
-        collapsable={false}
-      >
-        <Topo trail={trail} fraction={preview ? undefined : 0} />
-        <View
-          style={{
-            position: "absolute",
-            left: 31,
-            top: 4,
-            backgroundColor: pine,
-            paddingHorizontal: 8,
-            paddingVertical: 4,
-            borderRadius: 5,
-          }}
-        >
-          <Text style={[s.kicker, { fontSize: 9, color: cream }]}>
-            {preview ? "ROUTE PREVIEW" : "TRAILHEAD"}
-          </Text>
-        </View>
-      </View>
-    </View>
-  );
-}
 function TrailRow({
   trail,
   on,
@@ -174,11 +123,7 @@ export function TrailheadKioskScreen({
   const [result, save] = useState<Outing>();
 
   const hike = useHike(t, mode === "live");
-  const frame = useRef<React.ComponentRef<typeof View>>(null),
-    root = useRef<React.ComponentRef<typeof View>>(null);
-  const zoom = useRef(new Animated.Value(1)).current;
-  const [mapRatio, ratio] = useState(0.65);
-  const [rect, measure] = useState([0, 0, 1, 1]);
+  const transition = useRef(new Animated.Value(1)).current;
   const park = parkFor(t);
   const choices = trails.filter((r) => r.park_id === park.id);
   const names = [...new Set(choices.flatMap((r) => r.expected_rocks))];
@@ -209,46 +154,26 @@ export function TrailheadKioskScreen({
     return () => listener.remove();
   });
   function start() {
-    const begin = () => {
-      record(custom);
-      if (custom)
-        select({
-          ...t,
-          id: "local-" + Date.now(),
-          name: name.trim() || "Field recording",
-          is_summit: false,
-          expected_rocks: names,
-        });
-      set("live");
-    };
-    if (!root.current || !frame.current) {
-      begin();
-      return;
-    }
-    const container = root.current;
-    frame.current.measureInWindow((x, y, w, h) =>
-      container.measureInWindow((a, b, W, H) => {
-        if (w && h && W && H) {
-          measure([
-            x - a + w / 2 - W / 2,
-            y - b + h / 2 - (H * mapRatio) / 2,
-            w / W,
-            h / (H * mapRatio),
-          ]);
-          zoom.setValue(0);
-        }
-        begin();
-      }),
-    );
+    record(custom);
+    if (custom)
+      select({
+        ...t,
+        id: "local-" + Date.now(),
+        name: name.trim() || "Field recording",
+        is_summit: false,
+        expected_rocks: names,
+      });
+    transition.setValue(0);
+    set("live");
   }
   useEffect(() => {
     if (mode === "live")
-      Animated.timing(zoom, {
+      Animated.timing(transition, {
         toValue: 1,
-        duration: 540,
+        duration: 280,
         useNativeDriver: Platform.OS !== "web",
       }).start();
-  }, [mode, zoom]);
+  }, [mode, transition]);
   const prompted = useRef(false);
   useEffect(() => {
     if (
@@ -318,30 +243,24 @@ export function TrailheadKioskScreen({
   if (mode === "complete" && result)
     return <Completion entry={result} back={back} />;
   if (mode === "live") {
-    const interp = (i: number) =>
-      zoom.interpolate({
-        inputRange: [0, 1],
-        outputRange: [rect[i], i < 2 ? 0 : 1],
-      });
     const canSave = simulation || hike.miles > 0;
     return (
-      <View
-        style={s.body}
-        onLayout={(e) =>
-          ratio(Math.max(0.46, 1 - 229 / e.nativeEvent.layout.height))
-        }
-      >
-        <Image source={scene(t).image} style={s.photo} />
+      <View style={s.body}>
         <Animated.View
-          style={{
-            height: (mapRatio * 100 + "%") as `${number}%`,
-            transform: [
-              { translateX: interp(0) },
-              { translateY: interp(1) },
-              { scaleX: interp(2) },
-              { scaleY: interp(3) },
-            ],
-          }}
+          style={[
+            StyleSheet.absoluteFill,
+            {
+              opacity: transition,
+              transform: [
+                {
+                  translateY: transition.interpolate({
+                    inputRange: [0, 1],
+                    outputRange: [14, 0],
+                  }),
+                },
+              ],
+            },
+          ]}
         >
           <Topo
             trail={t}
@@ -354,12 +273,7 @@ export function TrailheadKioskScreen({
         <Animated.View
           style={[
             StyleSheet.absoluteFill,
-            {
-              opacity: zoom.interpolate({
-                inputRange: [0, 0.65, 1],
-                outputRange: [0, 0, 1],
-              }),
-            },
+            { opacity: transition },
           ]}
           pointerEvents="box-none"
         >
@@ -424,21 +338,23 @@ export function TrailheadKioskScreen({
             </Text>
           </View>
           <View
-            style={[
-              s.sheet,
-              {
-                position: "absolute",
-                bottom: 0,
-                width: "100%",
-                maxHeight: "56%",
-              },
-            ]}
+            style={{
+              position: "absolute",
+              bottom: 14,
+              left: 14,
+              right: 14,
+              borderRadius: 24,
+              backgroundColor: "#f5f0e6f5",
+              padding: 18,
+              gap: 12,
+              boxShadow: "0 10px 30px #0b1c1438",
+              maxHeight: "48%",
+            }}
           >
             <ScrollView contentContainerStyle={{ gap: 12 }}>
               <Text style={s.kicker}>
-                {recorded ? "NEW RECORDING" : park.name.toUpperCase()}
+                {recorded ? "NEW RECORDING" : "TRAILCLAIM • " + title(t).toUpperCase()}
               </Text>
-              <Text style={s.sub}>{title(t)}</Text>
               <Stats
                 items={[
                   ["DISTANCE", hike.miles.toFixed(2) + " mi"],
@@ -488,19 +404,21 @@ export function TrailheadKioskScreen({
                   style={{ flex: 1 }}
                 />
                 <Button
-                  name={hike.paused ? "Resume" : "Pause"}
+                  name={hike.paused ? "Start Walk" : "Pause"}
                   style={{ flex: 1 }}
                   on={() => hike.pause(!hike.paused)}
                 />
               </View>
-              <Button
-                name="Finish"
-                color={gold}
-                on={() => {
-                  hike.pause(true);
-                  show("finish");
-                }}
-              />
+              {(hike.fraction > 0 || !simulation) && (
+                <Button
+                  name="Finish"
+                  color={gold}
+                  on={() => {
+                    hike.pause(true);
+                    show("finish");
+                  }}
+                />
+              )}
             </ScrollView>
           </View>
         </Animated.View>
@@ -616,7 +534,7 @@ export function TrailheadKioskScreen({
   }
   const q = query.trim().toLowerCase();
   return (
-    <View ref={root} collapsable={false} style={s.body}>
+    <View style={s.body}>
       <ScrollView
         key={mode + t.id}
         keyboardShouldPersistTaps="handled"
@@ -691,7 +609,19 @@ export function TrailheadKioskScreen({
                   </View>
                 ))}
               </View>
-              <Board trail={t} preview={preview} frame={frame} />
+              <View
+                style={{
+                  marginHorizontal: 16,
+                  marginBottom: 18,
+                  height: 210,
+                  borderRadius: 18,
+                  overflow: "hidden",
+                  borderWidth: 2,
+                  borderColor: "#f5f0e6cc",
+                }}
+              >
+                <Topo trail={t} fraction={preview ? undefined : 0} />
+              </View>
             </>
           ) : (
             <View style={{ height: 90 }} />
@@ -865,7 +795,10 @@ export function TrailheadKioskScreen({
                         )
                       }
                       color={offlinePacks.includes(t.id) ? "#e8e4d8" : cream}
-                      on={() => downloadPack(t.id)}
+                      on={() => {
+                        downloadPack(t.id);
+                        void downloadTrailPack(t);
+                      }}
                       style={{ borderWidth: 1, borderColor: "#1a33262e" }}
                     />
                   )}

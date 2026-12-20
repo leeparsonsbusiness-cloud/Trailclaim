@@ -5,7 +5,8 @@ import { distance, Point } from "./hikes";
 import type { Trail } from "../types/schema";
 export const simulation = Platform.OS === "web";
 export function useHike(trail: Trail, active: boolean) {
-  const [paused, pause] = useState(false);
+  // Start paused on web simulation so the map never auto-moves until Play is tapped.
+  const [paused, pause] = useState(simulation);
   const [seconds, time] = useState(0);
   const [miles, mileage] = useState(0);
   const [gain, climb] = useState(0);

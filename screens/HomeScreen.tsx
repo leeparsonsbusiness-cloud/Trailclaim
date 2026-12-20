@@ -12,6 +12,7 @@ import {
   AppState,
 } from "react-native";
 import ChevronRight from "lucide-react-native/icons/chevron-right";
+import ChevronUp from "lucide-react-native/icons/chevron-up";
 import UserRound from "lucide-react-native/icons/user-round";
 import Layers from "lucide-react-native/icons/layers";
 import X from "lucide-react-native/icons/x";
@@ -93,30 +94,43 @@ export function HomeScreen({
             accessibilityLabel={`Profile, ${percent(park.id)}% claimed`}
             onPress={() => go("Profile")}
             style={{
-              backgroundColor: pine,
-              borderRadius: 30,
-              padding: 5,
-              paddingRight: 12,
+              backgroundColor: "#1a3326e6",
+              borderRadius: 14,
+              borderWidth: 1,
+              borderColor: "#ffffff26",
+              padding: 7,
+              paddingRight: 13,
               flexDirection: "row",
               alignItems: "center",
-              gap: 8,
+              gap: 9,
             }}
           >
             <View
-              style={{ backgroundColor: gold, borderRadius: 20, padding: 6 }}
-            >
-              <UserRound color={pine} size={18} />
-            </View>
-            <Text
               style={{
-                fontFamily: mono,
-                fontVariant: ["tabular-nums"],
-                fontSize: 12,
-                color: cream,
+                borderRadius: 20,
+                padding: 6,
+                borderWidth: 2,
+                borderColor: gold,
+                backgroundColor: "#264635",
               }}
             >
-              {percent(park.id)}% CLAIMED
-            </Text>
+              <UserRound color={cream} size={16} />
+            </View>
+            <View>
+              <Text
+                style={{
+                  fontFamily: mono,
+                  fontVariant: ["tabular-nums"],
+                  fontSize: 12,
+                  color: cream,
+                }}
+              >
+                {percent(park.id)}% CLAIMED
+              </Text>
+              <Text style={{ fontFamily: ui, fontSize: 10, color: "#cfd8cf" }}>
+                Territory • Hiking
+              </Text>
+            </View>
           </Pressable>
           <Brand small />
         </View>
@@ -137,15 +151,16 @@ export function HomeScreen({
               { translateY: "-50%" },
               { scale: pressed ? 0.94 : 1 },
             ],
-            backgroundColor: cream,
-            borderRadius: 28,
+            backgroundColor: "#f5f0e6f0",
+            borderRadius: 24,
             flexDirection: "row",
             alignItems: "center",
-            padding: 11,
-            boxShadow: "0 3px 12px #0004",
+            paddingVertical: 7,
+            paddingHorizontal: 11,
+            boxShadow: "0 4px 14px #0004",
           })}
         >
-          <Icon size={22} color={sienna} strokeWidth={2} />
+          <Icon size={17} color={sienna} strokeWidth={2.2} />
           <Animated.View
             style={{
               opacity: fade,
@@ -192,14 +207,19 @@ export function HomeScreen({
               alignItems: "center",
             }}
           >
-            <View
-              style={{
-                width: 58,
-                height: 5,
-                borderRadius: 4,
-                backgroundColor: cream,
-              }}
-            />
+            <View style={{ alignItems: "center", gap: 2 }}>
+              <ChevronUp size={16} color={cream} />
+              <Text
+                style={{
+                  fontFamily: ui,
+                  fontSize: 12,
+                  color: cream,
+                  opacity: 0.9,
+                }}
+              >
+                Swipe up to explore
+              </Text>
+            </View>
           </Pressable>
         </View>
       </SafeAreaView>
