@@ -144,6 +144,14 @@ export async function loadPackRecord(
   };
 }
 
+export interface StoredQueuedHike {
+  localId: string;
+  trailId: string;
+  payloadJson: string;
+  synced: number;
+  createdAt: number;
+}
+
 export async function saveQueuedHike(
   localId: string,
   trailId: string,
@@ -156,5 +164,32 @@ export async function saveQueuedHike(
     trailId,
     payloadJson,
     Date.now(),
+  );
+}
+
+export async function listPendingHikes(): Promise<StoredQueuedHike[]> {
+  const rows = getDb().getAllSync<{
+    local_id: string;
+    trail_id: string;
+    payload_json: string;
+    synced: number;
+    created_at: number;
+  }>(
+    `SELECT local_id, trail_id, payload_json, synced, created_at
+     FROM queued_hikes WHERE synced = 0 ORDER BY created_at ASC`,
+  );
+  return rows.map((r) => ({
+    localId: r.local_id,
+    trailId: r.trail_id,
+    payloadJson: r.payload_json,
+    synced: r.synced,
+    createdAt: r.created_at,
+  }));
+}
+
+export async function markHikeSynced(localId: string): Promise<void> {
+  getDb().runSync(
+    `UPDATE queued_hikes SET synced = 1 WHERE local_id = ?`,
+    localId,
   );
 }

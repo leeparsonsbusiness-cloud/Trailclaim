@@ -14,7 +14,9 @@ import { useTrailclaimStore } from "../data/Journal";
 import { s, Rocks, Stats, Button } from "../components/Field";
 import { Topo } from "../components/Topo";
 import { Brand } from "../components/Brand";
+import { AuthSheet } from "../components/AuthSheet";
 import { exportCard } from "../components/exportCard";
+import { useAuth } from "../services/supabase/AuthContext";
 
 export function Completion({
   entry: e,
@@ -24,9 +26,11 @@ export function Completion({
   back: () => void;
 }) {
   const { percent } = useTrailclaimStore();
+  const { user, syncNow, syncing } = useAuth();
   const { trail: t } = e;
   const card = useRef<React.ComponentRef<typeof View>>(null);
   const [sharing, share] = useState(false);
+  const [authOpen, setAuthOpen] = useState(false);
   const [message, set] = useState("");
   const before = percent(t.park_id, 1),
     after = percent(t.park_id);
@@ -43,7 +47,14 @@ export function Completion({
     : t.is_summit
       ? "SUMMIT CLAIMED"
       : "TRAIL COMPLETE";
-  const tag = e.simulation ? "SIMULATION" : "UNVERIFIED GPS";
+  const v = e.verification;
+  const tag = e.simulation
+    ? "DEMO · NOT VERIFIED"
+    : v?.synced && v.gpsVerified
+      ? `GPS VERIFIED · ${Math.round(v.routeCoveragePct)}% MATCH`
+      : v?.synced
+        ? `RECORDED · ${Math.round(v.routeCoveragePct)}% MATCH`
+        : "SAVED OFFLINE · PENDING SYNC";
   const items: [string, string][] = [
     ["Distance", e.miles.toFixed(2) + " mi"],
     ["Elevation", "+" + e.gain + " ft"],
@@ -303,14 +314,36 @@ export function Completion({
           {!e.rocks.length
             ? "No rocks scanned on this hike. Showing field guide samples. "
             : "Kept Forever • Separate from Game Inventory. "}
-          {e.simulation ? "Demo mode" : "Local GPS journal"}.
+          {e.simulation
+            ? "Demo mode — walk outdoors on your phone to earn GPS Verified."
+            : v?.synced && v.gpsVerified
+              ? "Verified via PostGIS against real trail geometry."
+              : v?.synced
+                ? "Synced to cloud — 80% trail match & summit proximity needed for GPS Verified."
+                : "Saved to device SQLite — will sync & verify when signed in online."}
         </Text>
+        {!e.simulation && !v?.synced && (
+          <Button
+            name={
+              user
+                ? syncing
+                  ? "Syncing..."
+                  : "Sync & Verify Hike"
+                : "Sign In to Sync & Verify"
+            }
+            color={cream}
+            style={{ borderWidth: 1, borderColor: "#1a33262e" }}
+            disabled={syncing}
+            on={() => (user ? void syncNow() : setAuthOpen(true))}
+          />
+        )}
         <Button
           name="Share Claim Card"
           on={() => share(true)}
           color={gold}
         />
         <Button name="Return to Territory" on={back} />
+        <AuthSheet visible={authOpen} close={() => setAuthOpen(false)} />
       </View>
     </ScrollView>
   );

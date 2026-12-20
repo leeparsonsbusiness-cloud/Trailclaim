@@ -3,7 +3,9 @@ import { gpsRoute, type Point } from "../../data/hikes";
 import { supabase } from "../supabase/client";
 import { downloadNativeTilePack } from "./nativePack";
 import {
+  listPendingHikes,
   loadPackRecord,
+  markHikeSynced,
   savePackRecord,
   saveQueuedHike,
 } from "./offlineDb";
@@ -129,7 +131,7 @@ export async function queueOfflineHike(hike: QueuedHike): Promise<void> {
 function toWktLineString(track: Point[]): string | null {
   if (track.length < 2) return null;
   const coords = track.map(([lng, lat]) => `${lng} ${lat}`).join(", ");
-  return `LINESTRING(${coords})`;
+  return `SRID=4326;LINESTRING(${coords})`;
 }
 
 /**
@@ -188,6 +190,7 @@ export async function syncAndVerifyHike(
   const { data: verified } = await supabase.rpc("verify_hike_claim", {
     p_hike_id: inserted.id,
   });
+  await markHikeSynced(hike.localId);
   const row = Array.isArray(verified) ? verified[0] : verified;
   return {
     gpsVerified: Boolean(row?.gps_verified),
@@ -195,4 +198,28 @@ export async function syncAndVerifyHike(
     summitReached: Boolean(row?.summit_reached),
     synced: true,
   };
+}
+
+export async function syncAllPendingHikes(): Promise<{
+  syncedCount: number;
+  verifiedCount: number;
+  remainingCount: number;
+}> {
+  const pending = await listPendingHikes();
+  let syncedCount = 0;
+  let verifiedCount = 0;
+  for (const row of pending) {
+    try {
+      const hike = JSON.parse(row.payloadJson) as QueuedHike;
+      const res = await syncAndVerifyHike(hike);
+      if (res.synced) {
+        syncedCount++;
+        if (res.gpsVerified) verifiedCount++;
+      }
+    } catch {
+      // Keep unsynced in queue for next attempt
+    }
+  }
+  const after = await listPendingHikes();
+  return { syncedCount, verifiedCount, remainingCount: after.length };
 }

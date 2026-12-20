@@ -1,5 +1,9 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
-import type { GpsBreadcrumb, StoredPackRecord } from "./offlineDb";
+import type {
+  GpsBreadcrumb,
+  StoredPackRecord,
+  StoredQueuedHike,
+} from "./offlineDb";
 
 const WEB_CRUMBS_KEY = "trailclaim:sql_breadcrumbs:v1:";
 const WEB_PACK_KEY = "trailclaim:sql_pack:v1:";
@@ -52,19 +56,31 @@ export async function saveQueuedHike(
 ): Promise<void> {
   if (typeof window === "undefined") return;
   const raw = await AsyncStorage.getItem(WEB_QUEUE_KEY);
-  const existing: Array<{
-    localId: string;
-    trailId: string;
-    payloadJson: string;
-    synced: number;
-    createdAt: number;
-  }> = raw ? JSON.parse(raw) : [];
-  existing.unshift({
+  const existing: StoredQueuedHike[] = raw ? JSON.parse(raw) : [];
+  const filtered = existing.filter((h) => h.localId !== localId);
+  filtered.unshift({
     localId,
     trailId,
     payloadJson,
     synced: 0,
     createdAt: Date.now(),
   });
-  await AsyncStorage.setItem(WEB_QUEUE_KEY, JSON.stringify(existing));
+  await AsyncStorage.setItem(WEB_QUEUE_KEY, JSON.stringify(filtered));
+}
+
+export async function listPendingHikes(): Promise<StoredQueuedHike[]> {
+  if (typeof window === "undefined") return [];
+  const raw = await AsyncStorage.getItem(WEB_QUEUE_KEY);
+  const existing: StoredQueuedHike[] = raw ? JSON.parse(raw) : [];
+  return existing.filter((h) => h.synced === 0);
+}
+
+export async function markHikeSynced(localId: string): Promise<void> {
+  if (typeof window === "undefined") return;
+  const raw = await AsyncStorage.getItem(WEB_QUEUE_KEY);
+  const existing: StoredQueuedHike[] = raw ? JSON.parse(raw) : [];
+  const updated = existing.map((h) =>
+    h.localId === localId ? { ...h, synced: 1 } : h,
+  );
+  await AsyncStorage.setItem(WEB_QUEUE_KEY, JSON.stringify(updated));
 }

@@ -47,6 +47,7 @@ import {
   syncAndVerifyHike,
 } from "../services/offline/trailPacks";
 import { stopBackgroundTracking } from "../services/gps/backgroundTracker";
+import { useAuth } from "../services/supabase/AuthContext";
 
 type Mode = "kiosk" | "search" | "preview" | "record" | "live" | "complete";
 function TrailRow({
@@ -98,6 +99,7 @@ export function TrailheadKioskScreen({
   biome: Biome;
   previewId?: string;
 }) {
+  const { refreshQueue } = useAuth();
   const { parks, trails } = useCatalog();
   const {
     add,
@@ -206,6 +208,15 @@ export function TrailheadKioskScreen({
       recorded,
       simulation,
       track: hike.track.length ? project(hike.track) : [],
+      verification: simulation
+        ? undefined
+        : {
+            synced: false,
+            gpsVerified: false,
+            routeCoveragePct: 0,
+            summitReached: false,
+            pendingOffline: true,
+          },
     };
     add(entry);
     void stopBackgroundTracking();
@@ -220,7 +231,26 @@ export function TrailheadKioskScreen({
         track: hike.track,
         completedAt: entry.date,
       };
-      void queueOfflineHike(queued).then(() => syncAndVerifyHike(queued));
+      void queueOfflineHike(queued)
+        .then(() => refreshQueue())
+        .then(() => syncAndVerifyHike(queued))
+        .then((res) => {
+          save((prev) =>
+            prev
+              ? {
+                  ...prev,
+                  verification: {
+                    synced: res.synced,
+                    gpsVerified: res.gpsVerified,
+                    routeCoveragePct: res.routeCoveragePct,
+                    summitReached: res.summitReached,
+                    pendingOffline: !res.synced,
+                  },
+                }
+              : prev,
+          );
+          void refreshQueue();
+        });
     }
     // Also persist captured/scanned rocks into My Rocks (or queue if offline)
     if (hike.rocks.length) {

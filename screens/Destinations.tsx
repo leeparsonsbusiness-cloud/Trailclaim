@@ -20,6 +20,8 @@ import { useCatalog, useTrailclaimStore } from "../data/Journal";
 import { title, scene, route } from "../data/hikes";
 import { mineral, rarities } from "../data/minerals";
 import { pine, gold, cream } from "../theme/tokens";
+import { useAuth } from "../services/supabase/AuthContext";
+import { AuthSheet } from "../components/AuthSheet";
 function Territory() {
   const { percent, done, park, choosePark } = useTrailclaimStore();
   const { parks, trails } = useCatalog();
@@ -94,12 +96,26 @@ function Territory() {
 }
 function ProfileScreen(p: Props) {
   const [settings, show] = useState(false);
-  const { history, done, peaks, rocks, park, percent, api, state } =
+  const [authOpen, setAuthOpen] = useState(false);
+  const {
+    user,
+    signOut,
+    pendingHikes,
+    syncing,
+    lastSyncNote,
+    syncNow,
+  } = useAuth();
+  const { history, done, peaks, rocks, park, percent } =
     useTrailclaimStore();
   const rank = (n: string) => rarities.indexOf(mineral(n).rarity);
   const rare = [...rocks]
     .sort((a, b) => rank(b.rock_name) - rank(a.rock_name))
     .slice(0, 2);
+  const displayName =
+    (typeof user?.user_metadata?.display_name === "string" &&
+      user.user_metadata.display_name) ||
+    user?.email?.split("@")[0] ||
+    "Lee Parsons";
   return (
     <Hub
       {...p}
@@ -115,12 +131,55 @@ function ProfileScreen(p: Props) {
       }
     >
       <View style={[s.pill, { backgroundColor: pine }]}>
-        <Text style={[s.label, { color: cream }]}>trailclaim.app/@lee</Text>
+        <Text style={[s.label, { color: cream }]}>
+          {user?.email ?? "trailclaim.app/@lee"}
+        </Text>
       </View>
       <View style={s.between}>
-        <Text style={s.title}>Lee Parsons</Text>
-        <Seal text="Verified hiker · Demo" />
+        <Text style={s.title}>{displayName}</Text>
+        <Seal text={user ? "Account Connected" : "Local Mode"} />
       </View>
+      <View style={s.box}>
+        <View style={s.between}>
+          <Text style={s.label}>Cloud Sync & GPS Verification</Text>
+          <Text style={s.small}>
+            {pendingHikes > 0 ? `${pendingHikes} pending` : "Up to date"}
+          </Text>
+        </View>
+        <Text style={s.small}>
+          {user
+            ? `Signed in as ${user.email}. Completed GPS hikes verify automatically via PostGIS.`
+            : "Sign in to sync offline hikes and verify real GPS trail claims."}
+        </Text>
+        {!!lastSyncNote && <Text style={s.small}>{lastSyncNote}</Text>}
+        <View style={s.row}>
+          {user ? (
+            <>
+              <Button
+                name={syncing ? "Syncing..." : "Sync Now"}
+                color={gold}
+                disabled={syncing}
+                style={{ flex: 1 }}
+                on={() => void syncNow()}
+              />
+              <Button
+                name="Sign Out"
+                color={cream}
+                style={{ flex: 1, borderWidth: 1, borderColor: "#1a33262e" }}
+                on={() => void signOut()}
+              />
+            </>
+          ) : (
+            <Button
+              name="Sign In / Create Account"
+              color={gold}
+              style={{ flex: 1 }}
+              on={() => setAuthOpen(true)}
+            />
+          )}
+        </View>
+      </View>
+      <AuthSheet visible={authOpen} close={() => setAuthOpen(false)} />
       {settings && (
         <View style={s.box}>
           <Text style={s.sub}>Settings</Text>

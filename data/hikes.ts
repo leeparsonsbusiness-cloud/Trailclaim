@@ -2,6 +2,13 @@ import type { Trail } from "../types/schema";
 import { biomes } from "./biomes";
 import { parks, trails } from "./seed";
 import angelesTrails from "./angelesTrails.json";
+export type HikeVerification = {
+  synced: boolean;
+  gpsVerified: boolean;
+  routeCoveragePct: number;
+  summitReached: boolean;
+  pendingOffline?: boolean;
+};
 export type Outing = {
   trail: Trail;
   date: number;
@@ -13,6 +20,7 @@ export type Outing = {
   simulation: boolean;
   recorded: boolean;
   track: Point[];
+  verification?: HikeVerification;
 };
 export type Point = [number, number];
 export const scene = (t: Trail) => {

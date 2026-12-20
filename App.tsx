@@ -1,4 +1,5 @@
 import "./services/gps/backgroundTracker";
+import { AuthProvider } from "./services/supabase/AuthContext";
 import { FieldJournal } from "./data/Journal";
 import { useState, useEffect } from "react";
 import {
@@ -71,6 +72,7 @@ export default function App() {
   const home = !!prefs?.biome && route === "Home";
   return (
     <SafeAreaProvider>
+      <AuthProvider>
       <StatusBar style={home ? "light" : "dark"} />
       <ImageBackground
         source={desktop ? require("./assets/backdrop.jpg") : undefined}
@@ -147,6 +149,7 @@ export default function App() {
           </View>
         </View>
       </ImageBackground>
+      </AuthProvider>
     </SafeAreaProvider>
   );
 }
