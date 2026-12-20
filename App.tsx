@@ -1,3 +1,4 @@
+import "./services/gps/backgroundTracker";
 import { FieldJournal } from "./data/Journal";
 import { useState, useEffect } from "react";
 import {

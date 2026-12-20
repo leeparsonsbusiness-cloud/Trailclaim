@@ -41,7 +41,12 @@ import { s, Button, Back, Rocks, Mineral, Stats } from "../components/Field";
 import { Topo, Profile } from "../components/Topo";
 import { ComparePhoto } from "../components/ComparePhoto";
 import { Completion } from "./Completion";
-import { downloadTrailPack } from "../services/offline/trailPacks";
+import {
+  downloadTrailPack,
+  queueOfflineHike,
+  syncAndVerifyHike,
+} from "../services/offline/trailPacks";
+import { stopBackgroundTracking } from "../services/gps/backgroundTracker";
 
 type Mode = "kiosk" | "search" | "preview" | "record" | "live" | "complete";
 function TrailRow({
@@ -203,6 +208,20 @@ export function TrailheadKioskScreen({
       track: hike.track.length ? project(hike.track) : [],
     };
     add(entry);
+    void stopBackgroundTracking();
+    if (!simulation && hike.track.length >= 2) {
+      const queued = {
+        localId: `hike-${entry.date}`,
+        trailId: t.id,
+        distanceMi: hike.miles,
+        elevationGainFt: hike.gain,
+        durationSec: hike.seconds,
+        maxSpeedMph: hike.maxSpeedMph,
+        track: hike.track,
+        completedAt: entry.date,
+      };
+      void queueOfflineHike(queued).then(() => syncAndVerifyHike(queued));
+    }
     // Also persist captured/scanned rocks into My Rocks (or queue if offline)
     if (hike.rocks.length) {
       update((s) => {

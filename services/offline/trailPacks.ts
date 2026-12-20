@@ -1,10 +1,12 @@
-import AsyncStorage from "@react-native-async-storage/async-storage";
 import type { Trail } from "../../types/schema";
-import type { Point } from "../../data/hikes";
+import { gpsRoute, type Point } from "../../data/hikes";
 import { supabase } from "../supabase/client";
-
-const PACK_PREFIX = "trailclaim:pack:v1:";
-const HIKE_QUEUE_KEY = "trailclaim:offline_hikes:v1";
+import { downloadNativeTilePack } from "./nativePack";
+import {
+  loadPackRecord,
+  savePackRecord,
+  saveQueuedHike,
+} from "./offlineDb";
 
 export interface OfflineTrailPack {
   trailId: string;
@@ -15,6 +17,7 @@ export interface OfflineTrailPack {
   elevationProfile: number[];
   packSizeMb: number;
   downloadedAt: number;
+  nativePackId: string | null;
   source: "supabase" | "local";
 }
 
@@ -36,12 +39,28 @@ export interface HikeVerificationResult {
   synced: boolean;
 }
 
+function trailBounds(points: Point[]): [number, number, number, number] {
+  let west = Infinity,
+    south = Infinity,
+    east = -Infinity,
+    north = -Infinity;
+  for (const [lng, lat] of points) {
+    if (lng < west) west = lng;
+    if (lng > east) east = lng;
+    if (lat < south) south = lat;
+    if (lat > north) north = lat;
+  }
+  const pad = 0.015; // ~1 mile corridor around the trail
+  return [west - pad, south - pad, east + pad, north + pad];
+}
+
 /**
- * Downloads and caches a trail's offline pack (metadata + elevation profile)
- * from Supabase when online, falling back cleanly to local seed data.
+ * Downloads trail metadata from Supabase (when online) AND on native iOS/Android
+ * downloads real offline USGS Topo map tiles via MapLibre OfflineManager.
  */
 export async function downloadTrailPack(
   trail: Trail,
+  onProgress?: (percent: number) => void,
 ): Promise<OfflineTrailPack> {
   let remote: {
     summit_elevation_ft?: number | null;
@@ -58,9 +77,17 @@ export async function downloadTrailPack(
         .maybeSingle();
       if (data) remote = data;
     } catch {
-      // Offline fallback below
+      // Offline fallback
     }
   }
+
+  const bounds = trailBounds(gpsRoute(trail));
+  const nativePackId = await downloadNativeTilePack(
+    trail.id,
+    trail.name,
+    bounds,
+    onProgress,
+  );
 
   const pack: OfflineTrailPack = {
     trailId: trail.id,
@@ -73,27 +100,30 @@ export async function downloadTrailPack(
       : [],
     packSizeMb: Number(remote?.offline_pack_mb ?? 4.2),
     downloadedAt: Date.now(),
+    nativePackId,
     source: remote ? "supabase" : "local",
   };
 
-  await AsyncStorage.setItem(PACK_PREFIX + trail.id, JSON.stringify(pack));
+  await savePackRecord({
+    trailId: trail.id,
+    nativePackId,
+    sizeMb: pack.packSizeMb,
+    downloadedAt: pack.downloadedAt,
+    metadataJson: JSON.stringify(pack),
+  });
+
   return pack;
 }
 
 export async function getOfflineTrailPack(
   trailId: string,
 ): Promise<OfflineTrailPack | null> {
-  const raw = await AsyncStorage.getItem(PACK_PREFIX + trailId);
-  return raw ? (JSON.parse(raw) as OfflineTrailPack) : null;
+  const rec = await loadPackRecord(trailId);
+  return rec ? (JSON.parse(rec.metadataJson) as OfflineTrailPack) : null;
 }
 
 export async function queueOfflineHike(hike: QueuedHike): Promise<void> {
-  const raw = await AsyncStorage.getItem(HIKE_QUEUE_KEY);
-  const existing: QueuedHike[] = raw ? JSON.parse(raw) : [];
-  await AsyncStorage.setItem(
-    HIKE_QUEUE_KEY,
-    JSON.stringify([hike, ...existing]),
-  );
+  await saveQueuedHike(hike.localId, hike.trailId, JSON.stringify(hike));
 }
 
 function toWktLineString(track: Point[]): string | null {
@@ -104,7 +134,6 @@ function toWktLineString(track: Point[]): string | null {
 
 /**
  * Syncs a completed hike to Supabase and runs PostGIS verification.
- * Returns { synced: false } if offline or unauthenticated so caller can keep it queued.
  */
 export async function syncAndVerifyHike(
   hike: QueuedHike,

@@ -211,14 +211,32 @@ export function Topo({
 
   return (
     <div
-      ref={hostRef}
       style={{
         position: "absolute",
         inset: 0,
         backgroundColor: "#dce2d5",
         overflow: "hidden",
       }}
-    />
+    >
+      <div ref={hostRef} style={{ position: "absolute", inset: 0 }} />
+      <div
+        style={{
+          position: "absolute",
+          right: 6,
+          bottom: 4,
+          zIndex: 450,
+          pointerEvents: "none",
+          background: "rgba(245, 240, 230, 0.78)",
+          color: "#1A3326",
+          fontSize: 9,
+          padding: "2px 6px",
+          borderRadius: 6,
+          fontFamily: "monospace",
+        }}
+      >
+        USGS Topo · © OpenStreetMap contributors · USFS
+      </div>
+    </div>
   );
 }
 

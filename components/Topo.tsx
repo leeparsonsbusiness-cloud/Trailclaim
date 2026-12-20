@@ -1,16 +1,40 @@
-import { View, Image, Text, StyleSheet } from "react-native";
-import { useState } from "react";
-import Svg, { Polyline, Circle, Path, Polygon } from "react-native-svg";
-import { cream, pine, gold, mono, sienna } from "../theme/tokens";
-import { Point, route, segment, project } from "../data/hikes";
+import { useMemo } from "react";
+import { View, Text, StyleSheet } from "react-native";
+import Svg, { Polyline, Polygon } from "react-native-svg";
+import {
+  Map,
+  Camera,
+  GeoJSONSource,
+  Layer,
+  NativeUserLocation,
+  type LngLatBounds,
+} from "@maplibre/maplibre-react-native";
+import { pine, gold, mono, sienna } from "../theme/tokens";
+import { Point, gpsRoute, route, segment } from "../data/hikes";
 import type { Trail } from "../types/schema";
-import { s } from "./Field";
+import { USGS_TOPO_STYLE } from "../services/offline/mapStyle";
+
+function boundsFor(points: Point[]): LngLatBounds {
+  let west = Infinity,
+    south = Infinity,
+    east = -Infinity,
+    north = -Infinity;
+  for (const [lng, lat] of points) {
+    if (lng < west) west = lng;
+    if (lng > east) east = lng;
+    if (lat < south) south = lat;
+    if (lat > north) north = lat;
+  }
+  const padLng = Math.max(0.002, (east - west) * 0.15);
+  const padLat = Math.max(0.002, (north - south) * 0.15);
+  return [west - padLng, south - padLat, east + padLng, north + padLat];
+}
+
 export function Topo({
   trail,
   fraction,
   track = [],
   native = false,
-  normalized = false,
   full = false,
 }: {
   trail: Trail;
@@ -20,185 +44,182 @@ export function Topo({
   normalized?: boolean;
   full?: boolean;
 }) {
-  const [{ width: w, height: h }, layout] = useState({ width: 0, height: 0 });
-  const points = route(trail);
-  const path = (p: Point[]) =>
-    p.map(([x, y]) => [(x * w) / 100, (y * h) / 100].join(",")).join(" ");
-  const painted = native
-    ? track.length
-      ? normalized
-        ? track
-        : project(track)
-      : []
-    : segment(points, fraction ?? 1);
-  const last = painted[painted.length - 1],
-    end = points[points.length - 1];
-  const weight = full ? 5 : 3;
+  const trailPts = useMemo(() => gpsRoute(trail), [trail]);
+  const bounds = useMemo(() => boundsFor(trailPts), [trailPts]);
+
+  const paintedPts = useMemo(() => {
+    if (native) return track.length > 1 ? track : [];
+    return segment(trailPts, fraction ?? 1);
+  }, [native, track, trailPts, fraction]);
+
+  const baseGeoJson = useMemo(
+    () => ({
+      type: "Feature" as const,
+      properties: {},
+      geometry: {
+        type: "LineString" as const,
+        coordinates: trailPts,
+      },
+    }),
+    [trailPts],
+  );
+
+  const goldGeoJson = useMemo(
+    () => ({
+      type: "Feature" as const,
+      properties: {},
+      geometry: {
+        type: "LineString" as const,
+        coordinates:
+          paintedPts.length > 1
+            ? paintedPts
+            : trailPts.slice(0, Math.min(2, trailPts.length)),
+      },
+    }),
+    [paintedPts, trailPts],
+  );
+
+  const pinsGeoJson = useMemo(() => {
+    const start = trailPts[0];
+    const end = trailPts[trailPts.length - 1];
+    return {
+      type: "FeatureCollection" as const,
+      features: [
+        ...(start
+          ? [
+              {
+                type: "Feature" as const,
+                properties: { kind: "start" },
+                geometry: { type: "Point" as const, coordinates: start },
+              },
+            ]
+          : []),
+        ...(end
+          ? [
+              {
+                type: "Feature" as const,
+                properties: { kind: trail.is_summit ? "summit" : "end" },
+                geometry: { type: "Point" as const, coordinates: end },
+              },
+            ]
+          : []),
+      ],
+    };
+  }, [trailPts, trail.is_summit]);
+
+  const hasGold = paintedPts.length > 1;
+
   return (
     <View
-      onLayout={(e) => layout(e.nativeEvent.layout)}
       style={[
         StyleSheet.absoluteFill,
-        { overflow: "hidden", backgroundColor: "#ddd4b8" },
+        { backgroundColor: "#dce2d5", overflow: "hidden" },
       ]}
     >
-      <Image source={require("../assets/terrain.jpg")} style={s.photo} />
-      {w > 0 && h > 0 && (
-        <>
-          <Svg width={w} height={h} style={StyleSheet.absoluteFill}>
-            <Path
-              d={`M0 ${h * 0.13} Q${w * 0.35} ${h * 0.23} ${w * 0.24} ${h * 0.37} T${w * 0.38} ${h * 0.7} T${w * 0.63} ${h}`}
-              stroke="#639da9"
-              strokeWidth={full ? 2 : 1}
-              fill="none"
-            />
-            <Path
-              d={`M0 ${h * 0.66} Q${w * 0.64} ${h * 0.86} ${w * 0.75} ${h * 0.57} T${w} ${h * 0.44}`}
-              stroke="#846954"
-              strokeDasharray="3 4"
-              fill="none"
-            />
-            {!native && (
-              <>
-                <Polyline
-                  points={path(points)}
-                  stroke={cream}
-                  strokeWidth={weight + 3}
-                  strokeLinejoin="round"
-                  fill="none"
-                />
-                <Polyline
-                  points={path(points)}
-                  stroke={pine}
-                  strokeWidth={weight - 1}
-                  strokeDasharray="6 6"
-                  fill="none"
-                />
-                <Circle
-                  cx={(end[0] * w) / 100}
-                  cy={(end[1] * h) / 100}
-                  r={7}
-                  stroke={cream}
-                  strokeWidth={2}
-                  fill={pine}
-                />
-              </>
-            )}
-            {painted.length > 1 && (
-              <>
-                <Polyline
-                  points={path(painted)}
-                  stroke="#85621a"
-                  strokeWidth={weight + 1.5}
-                  strokeLinejoin="round"
-                  fill="none"
-                />
-                <Polyline
-                  points={path(painted)}
-                  stroke={gold}
-                  strokeWidth={weight}
-                  strokeLinejoin="round"
-                  fill="none"
-                />
-              </>
-            )}
-            {painted.length > 0 && (
-              <Circle
-                cx={(painted[0][0] * w) / 100}
-                cy={(painted[0][1] * h) / 100}
-                r={5}
-                stroke="white"
-                strokeWidth={2}
-                fill={pine}
-              />
-            )}
-            {last &&
-              fraction !== undefined &&
-              (!full || fraction < 1 || native) && (
-                <>
-                  <Circle
-                    cx={(last[0] * w) / 100}
-                    cy={(last[1] * h) / 100}
-                    r={19}
-                    fill="#3877b847"
-                  />
-                  <Circle
-                    cx={(last[0] * w) / 100}
-                    cy={(last[1] * h) / 100}
-                    r={8}
-                    stroke="white"
-                    strokeWidth={3}
-                    fill="#2973bf"
-                  />
-                </>
-              )}
-          </Svg>
-          <Text
-            style={{
-              position: "absolute",
-              top: 6,
-              left: 8,
-              fontFamily: mono,
-              fontSize: 10,
-              color: pine,
+      <Map
+        style={StyleSheet.absoluteFill}
+        mapStyle={USGS_TOPO_STYLE}
+        dragPan={full}
+        touchZoom={full}
+        doubleTapZoom={full}
+        touchRotate={false}
+        touchPitch={false}
+        logo={false}
+        attribution={false}
+        compass={full}
+      >
+        <Camera
+          key={trail.id + (full ? "-full" : "-mini")}
+          initialViewState={{
+            bounds,
+            padding: full
+              ? { top: 96, right: 32, bottom: 240, left: 32 }
+              : { top: 18, right: 18, bottom: 18, left: 18 },
+          }}
+          maxZoom={16}
+        />
+
+        <GeoJSONSource id="trail-base" data={baseGeoJson}>
+          <Layer
+            id="trail-base-line"
+            type="line"
+            layout={{ "line-cap": "round", "line-join": "round" }}
+            paint={{
+              "line-color": pine,
+              "line-width": full ? 3.5 : 2.5,
+              "line-dasharray": [2, 2],
+              "line-opacity": 0.8,
             }}
-          >
-            ▲ N
-          </Text>
-          <Text
-            style={{
-              position: "absolute",
-              right: 8,
-              bottom: 6,
-              fontFamily: mono,
-              fontSize: 9,
-              color: pine,
-              backgroundColor: "#f5f0e6bd",
-              padding: 3,
+          />
+        </GeoJSONSource>
+
+        {hasGold && (
+          <GeoJSONSource id="trail-gold" data={goldGeoJson}>
+            <Layer
+              id="trail-gold-glow"
+              type="line"
+              layout={{ "line-cap": "round", "line-join": "round" }}
+              paint={{
+                "line-color": gold,
+                "line-width": full ? 10 : 6,
+                "line-opacity": 0.34,
+              }}
+            />
+            <Layer
+              id="trail-gold-core"
+              type="line"
+              layout={{ "line-cap": "round", "line-join": "round" }}
+              paint={{
+                "line-color": gold,
+                "line-width": full ? 4.5 : 3,
+                "line-opacity": 1,
+              }}
+            />
+          </GeoJSONSource>
+        )}
+
+        <GeoJSONSource id="trail-pins" data={pinsGeoJson}>
+          <Layer
+            id="trail-pin-dots"
+            type="circle"
+            paint={{
+              "circle-radius": full ? 6.5 : 4.5,
+              "circle-color": [
+                "match",
+                ["get", "kind"],
+                "summit",
+                gold,
+                pine,
+              ],
+              "circle-stroke-color": "#F5F0E6",
+              "circle-stroke-width": 2,
             }}
-          >
-            ILLUSTRATIVE
-          </Text>
-          {full && !native && (
-            <>
-              <View
-                style={{
-                  position: "absolute",
-                  left: Math.min(w - 148, Math.max(12, (end[0] * w) / 100 - 20)),
-                  top: Math.max(76, (end[1] * h) / 100 - 28),
-                  backgroundColor: "#f5f0e6eb",
-                  paddingHorizontal: 8,
-                  paddingVertical: 3,
-                  borderRadius: 10,
-                }}
-              >
-                <Text style={[s.small, { color: pine, fontSize: 11 }]}>
-                  {trail.is_summit
-                    ? `Summit (+${trail.elevation_gain_ft.toLocaleString()} ft)`
-                    : "Turnaround"}
-                </Text>
-              </View>
-              <Text
-                style={[
-                  s.small,
-                  {
-                    position: "absolute",
-                    top: "29%",
-                    left: "7%",
-                    color: "#394830",
-                    letterSpacing: 1,
-                  },
-                ]}
-              >
-                {trail.park_id === "angeles" ? "SAN GABRIEL" : "CUYAHOGA"}
-              </Text>
-            </>
-          )}
-        </>
-      )}
+          />
+        </GeoJSONSource>
+
+        {full && native && <NativeUserLocation />}
+      </Map>
+
+      <Text
+        style={{
+          position: "absolute",
+          right: 6,
+          bottom: 4,
+          fontFamily: mono,
+          fontSize: 9,
+          color: pine,
+          backgroundColor: "#f5f0e6cc",
+          paddingHorizontal: 6,
+          paddingVertical: 2,
+          borderRadius: 6,
+        }}
+      >
+        USGS Topo · © OpenStreetMap contributors · USFS
+      </Text>
     </View>
   );
 }
+
 export function Profile({ trail }: { trail: Trail }) {
   const p = route(trail).map(([x, y], i, points) => [
     (300 * i) / (points.length - 1),

@@ -1,6 +1,7 @@
 import type { Trail } from "../types/schema";
 import { biomes } from "./biomes";
 import { parks, trails } from "./seed";
+import angelesTrails from "./angelesTrails.json";
 export type Outing = {
   trail: Trail;
   date: number;
@@ -65,34 +66,9 @@ export function progress(
     (100 * ids.size) / trails.filter((r) => r.park_id === t.park_id).length,
   );
 }
-// Real WGS84 [lng, lat] trail routes (matching Supabase PostGIS routes)
-const gpsRoutes: Record<string, Point[]> = {
-  "baden-powell": [
-    [-117.7521, 34.3738],
-    [-117.7545, 34.3721],
-    [-117.7568, 34.3702],
-    [-117.7584, 34.3683],
-    [-117.7599, 34.3664],
-    [-117.7614, 34.3645],
-    [-117.7628, 34.3625],
-    [-117.7637, 34.3606],
-    [-117.7646, 34.3586],
-  ],
-  echo: [
-    [-118.1304, 34.2028],
-    [-118.1289, 34.205],
-    [-118.1275, 34.2072],
-    [-118.1262, 34.2094],
-    [-118.1249, 34.2116],
-    [-118.1236, 34.2134],
-    [-118.1223, 34.2152],
-  ],
-  eaton: [
-    [-118.0964, 34.1783],
-    [-118.0978, 34.1836],
-    [-118.1002, 34.1891],
-    [-118.1016, 34.1945],
-  ],
+// Real surveyed WGS84 [lng, lat] routes for Angeles NF (USFS & OpenStreetMap ODbL)
+// Cuyahoga Valley routes remain placeholder approximations until Phase 2 expansion.
+const fallbackGpsRoutes: Record<string, Point[]> = {
   ledges: [
     [-81.5094, 41.2196],
     [-81.5122, 41.2221],
@@ -116,8 +92,17 @@ const gpsRoutes: Record<string, Point[]> = {
   ],
 };
 
+export const mapAttribution = angelesTrails.attribution;
+
 export function gpsRoute(t: Trail): Point[] {
-  return gpsRoutes[t.id] ?? gpsRoutes["baden-powell"];
+  const real = (
+    angelesTrails.trails as unknown as Record<string, { coordinates: Point[] }>
+  )[t.id];
+  return (
+    real?.coordinates ??
+    fallbackGpsRoutes[t.id] ??
+    (angelesTrails.trails["baden-powell"].coordinates as Point[])
+  );
 }
 
 // Normalized sample waypoints on illustrative terrain, never navigation data.
