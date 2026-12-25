@@ -1,13 +1,18 @@
 import { useEffect, useRef } from "react";
-import Svg, { Polyline as SvgPolyline, Polygon } from "react-native-svg";
+import Svg, { Polyline as SvgPolyline, Polygon, Circle } from "react-native-svg";
 import type {
   Map as LeafletMap,
-  Polyline as LeafletPolyline,
-  CircleMarker,
+  TileLayer,
+  LayerGroup,
 } from "leaflet";
-import { pine, gold, sienna } from "../theme/tokens";
+import { pine, gold, sienna, cream } from "../theme/tokens";
 import { Point, gpsRoute, route, segment } from "../data/hikes";
 import type { Trail } from "../types/schema";
+import {
+  USGS_SATELLITE_TILES,
+  USGS_TOPO_TILES,
+  type MapLayerKind,
+} from "../services/offline/mapStyle";
 
 const LEAFLET_CSS_ID = "trailclaim-leaflet-css";
 
@@ -29,178 +34,257 @@ const toLatLng = ([lng, lat]: Point): [number, number] => [lat, lng];
 
 export function Topo({
   trail,
+  allTrails,
+  focusTrails,
+  claimedIds = [],
+  onSelectTrail,
   fraction,
   track = [],
   native = false,
   full = false,
+  interactive = true,
+  layer = "topo",
+  userCoord = null,
+  recenterNonce = 0,
+  fitNonce = 0,
+  bottomInset = 240,
 }: {
-  trail: Trail;
+  trail?: Trail | null;
+  allTrails?: Trail[];
+  focusTrails?: Trail[];
+  claimedIds?: string[];
+  onSelectTrail?: (trailId: string) => void;
   fraction?: number;
   track?: Point[];
   native?: boolean;
   normalized?: boolean;
   full?: boolean;
+  interactive?: boolean;
+  layer?: MapLayerKind;
+  showUserLocation?: boolean;
+  userCoord?: Point | null;
+  recenterNonce?: number;
+  fitNonce?: number;
+  bottomInset?: number;
 }) {
   const hostRef = useRef<HTMLDivElement>(null);
   const mapRef = useRef<LeafletMap | null>(null);
-  const baseLineRef = useRef<LeafletPolyline | null>(null);
-  const glowLineRef = useRef<LeafletPolyline | null>(null);
-  const goldLineRef = useRef<LeafletPolyline | null>(null);
-  const startDotRef = useRef<CircleMarker | null>(null);
-  const endDotRef = useRef<CircleMarker | null>(null);
-  const hikerHaloRef = useRef<CircleMarker | null>(null);
-  const hikerDotRef = useRef<CircleMarker | null>(null);
+  const tileRef = useRef<TileLayer | null>(null);
+  const overlaysRef = useRef<LayerGroup | null>(null);
 
   useEffect(() => {
     ensureLeafletCss();
     const el = hostRef.current;
     if (!el || typeof window === "undefined") return;
-
     const L = require("leaflet") as typeof import("leaflet");
 
     if (!mapRef.current) {
       const map = L.map(el, {
         zoomControl: false,
         attributionControl: false,
-        dragging: full,
-        scrollWheelZoom: full,
-        doubleClickZoom: full,
-        touchZoom: full,
+        dragging: interactive,
+        scrollWheelZoom: interactive,
+        doubleClickZoom: interactive,
+        touchZoom: interactive,
       });
-
-      // Official USGS National Map Topo tiles (real contour lines & trails)
-      L.tileLayer(
-        "https://basemap.nationalmap.gov/arcgis/rest/services/USGSTopo/MapServer/tile/{z}/{y}/{x}",
+      tileRef.current = L.tileLayer(
+        layer === "satellite" ? USGS_SATELLITE_TILES : USGS_TOPO_TILES,
         { maxZoom: 16 },
       ).addTo(map);
-
+      overlaysRef.current = L.layerGroup().addTo(map);
       mapRef.current = map;
-    }
 
-    const map = mapRef.current;
-    const pts = gpsRoute(trail);
-    const latLngs = pts.map(toLatLng);
-
-    baseLineRef.current?.remove();
-    glowLineRef.current?.remove();
-    goldLineRef.current?.remove();
-    startDotRef.current?.remove();
-    endDotRef.current?.remove();
-    hikerHaloRef.current?.remove();
-    hikerDotRef.current?.remove();
-
-    baseLineRef.current = L.polyline(latLngs, {
-      color: pine,
-      weight: full ? 3.5 : 2.5,
-      dashArray: "6 6",
-      opacity: 0.78,
-    }).addTo(map);
-
-    const paintedPts =
-      native && track.length > 1 ? track : segment(pts, fraction ?? 1);
-    const paintedLatLngs = paintedPts.map(toLatLng);
-
-    glowLineRef.current = L.polyline(paintedLatLngs, {
-      color: gold,
-      weight: full ? 10 : 6,
-      opacity: 0.32,
-    }).addTo(map);
-
-    goldLineRef.current = L.polyline(paintedLatLngs, {
-      color: gold,
-      weight: full ? 4.5 : 3,
-      opacity: 1,
-    }).addTo(map);
-
-    if (latLngs.length) {
-      startDotRef.current = L.circleMarker(latLngs[0], {
-        radius: 5,
-        color: "#ffffff",
-        weight: 2,
-        fillColor: pine,
-        fillOpacity: 1,
-      }).addTo(map);
-
-      const endPt = latLngs[latLngs.length - 1];
-      endDotRef.current = L.circleMarker(endPt, {
-        radius: 7,
-        color: "#F5F0E6",
-        weight: 2,
-        fillColor: trail.is_summit ? gold : pine,
-        fillOpacity: 1,
-      })
-        .bindTooltip(
-          trail.is_summit
-            ? `Summit (+${trail.elevation_gain_ft.toLocaleString()} ft)`
-            : "Turnaround",
-          { direction: "top", offset: [0, -8] },
-        )
-        .addTo(map);
-    }
-
-    const activePt = paintedLatLngs[paintedLatLngs.length - 1];
-    if (
-      activePt &&
-      fraction !== undefined &&
-      (!full || fraction < 1 || native)
-    ) {
-      hikerHaloRef.current = L.circleMarker(activePt, {
-        radius: 16,
-        stroke: false,
-        fillColor: "#2973bf",
-        fillOpacity: 0.25,
-      }).addTo(map);
-
-      hikerDotRef.current = L.circleMarker(activePt, {
-        radius: 7,
-        color: "#ffffff",
-        weight: 3,
-        fillColor: "#2973bf",
-        fillOpacity: 1,
-      }).addTo(map);
-    }
-
-    const fit = () => {
-      map.invalidateSize({ animate: false });
-      if (latLngs.length) {
-        map.fitBounds(L.latLngBounds(latLngs), {
-          padding: full ? [64, 64] : [20, 20],
+      const pts = trail
+        ? gpsRoute(trail)
+        : track.length > 1
+          ? track
+          : (focusTrails?.length ? focusTrails : allTrails ?? []).flatMap((t) =>
+              gpsRoute(t),
+            );
+      if (pts.length) {
+        map.fitBounds(L.latLngBounds(pts.map(toLatLng)), {
+          paddingTopLeft: [28, full ? 76 : 18],
+          paddingBottomRight: [28, full ? Math.min(300, bottomInset) : 18],
           maxZoom: 15,
           animate: false,
         });
       }
-    };
+    }
 
-    fit();
-    const timer = window.setTimeout(fit, 150);
     const observer =
       typeof ResizeObserver !== "undefined"
-        ? new ResizeObserver(() => fit())
+        ? new ResizeObserver(() =>
+            mapRef.current?.invalidateSize({ animate: false }),
+          )
         : null;
     observer?.observe(el);
-
+    const t = window.setTimeout(
+      () => mapRef.current?.invalidateSize({ animate: false }),
+      140,
+    );
     return () => {
-      window.clearTimeout(timer);
+      window.clearTimeout(t);
       observer?.disconnect();
     };
-  }, [trail.id, full]);
+  }, [interactive]);
 
+  // Swap basemap tiles cleanly when layer switches
   useEffect(() => {
     const map = mapRef.current;
-    if (!map) return;
-    const pts = gpsRoute(trail);
-    const paintedPts =
-      native && track.length > 1 ? track : segment(pts, fraction ?? 1);
-    const paintedLatLngs = paintedPts.map(toLatLng);
-    glowLineRef.current?.setLatLngs(paintedLatLngs);
-    goldLineRef.current?.setLatLngs(paintedLatLngs);
+    if (!map || typeof window === "undefined") return;
+    const L = require("leaflet") as typeof import("leaflet");
+    tileRef.current?.remove();
+    tileRef.current = L.tileLayer(
+      layer === "satellite" ? USGS_SATELLITE_TILES : USGS_TOPO_TILES,
+      { maxZoom: 16 },
+    ).addTo(map);
+    tileRef.current.bringToBack();
+  }, [layer]);
 
-    const activePt = paintedLatLngs[paintedLatLngs.length - 1];
-    if (activePt && hikerHaloRef.current && hikerDotRef.current) {
-      hikerHaloRef.current.setLatLng(activePt);
-      hikerDotRef.current.setLatLng(activePt);
+  // Redraw clickable trails, gold progress, and pins
+  useEffect(() => {
+    const map = mapRef.current;
+    const group = overlaysRef.current;
+    if (!map || !group || typeof window === "undefined") return;
+    const L = require("leaflet") as typeof import("leaflet");
+    group.clearLayers();
+
+    const list = allTrails ?? (trail ? [trail] : []);
+    for (const t of list) {
+      if (t.id === trail?.id) continue;
+      const pts = gpsRoute(t).map(toLatLng);
+      const isClaimed = claimedIds.includes(t.id);
+      const line = L.polyline(pts, {
+        color: isClaimed ? gold : pine,
+        weight: 2.6,
+        opacity: 0.65,
+      });
+      if (onSelectTrail) line.on("click", () => onSelectTrail(t.id));
+      line.addTo(group);
+
+      if (pts.length) {
+        const pin = L.circleMarker(pts[0], {
+          radius: 6.5,
+          color: cream,
+          weight: 2.5,
+          fillColor: isClaimed ? gold : pine,
+          fillOpacity: 1,
+        }).bindTooltip(t.name, { direction: "top", offset: [0, -8] });
+        if (onSelectTrail) pin.on("click", () => onSelectTrail(t.id));
+        pin.addTo(group);
+      }
     }
-  }, [fraction, track, native, trail]);
+
+    if (trail) {
+      const pts = gpsRoute(trail);
+      const latLngs = pts.map(toLatLng);
+      const isClaimed = claimedIds.includes(trail.id);
+
+      L.polyline(latLngs, {
+        color: cream,
+        weight: 6,
+        opacity: 0.72,
+      }).addTo(group);
+
+      L.polyline(latLngs, {
+        color: isClaimed ? gold : pine,
+        weight: 3.5,
+        dashArray: isClaimed ? undefined : "6 6",
+        opacity: 0.92,
+      }).addTo(group);
+
+      if (latLngs.length) {
+        L.circleMarker(latLngs[0], {
+          radius: 8,
+          color: cream,
+          weight: 2.5,
+          fillColor: sienna,
+          fillOpacity: 1,
+        })
+          .bindTooltip("Trailhead", { direction: "top", offset: [0, -8] })
+          .addTo(group);
+
+        L.circleMarker(latLngs[latLngs.length - 1], {
+          radius: 6.5,
+          color: cream,
+          weight: 2,
+          fillColor: trail.is_summit ? gold : pine,
+          fillOpacity: 1,
+        })
+          .bindTooltip(
+            trail.is_summit
+              ? `Summit (+${trail.elevation_gain_ft.toLocaleString()} ft)`
+              : "Turnaround",
+            { direction: "top", offset: [0, -8] },
+          )
+          .addTo(group);
+      }
+    }
+
+    const painted =
+      native && track.length > 1
+        ? track
+        : trail && fraction && fraction > 0
+          ? segment(gpsRoute(trail), fraction)
+          : [];
+    if (painted.length > 1) {
+      const pLatLngs = painted.map(toLatLng);
+      L.polyline(pLatLngs, {
+        color: gold,
+        weight: 10,
+        opacity: 0.34,
+      }).addTo(group);
+      L.polyline(pLatLngs, {
+        color: gold,
+        weight: 4.5,
+        opacity: 1,
+      }).addTo(group);
+    }
+
+    if (userCoord) {
+      const u = toLatLng(userCoord);
+      L.circleMarker(u, {
+        radius: 15,
+        stroke: false,
+        fillColor: "#2973bf",
+        fillOpacity: 0.25,
+      }).addTo(group);
+      L.circleMarker(u, {
+        radius: 6.5,
+        color: "#ffffff",
+        weight: 2.5,
+        fillColor: "#2973bf",
+        fillOpacity: 1,
+      }).addTo(group);
+    }
+  }, [trail, allTrails, claimedIds, fraction, track, native, userCoord, onSelectTrail]);
+
+  // Recenter on user GPS
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || recenterNonce <= 0 || !userCoord) return;
+    map.setView(toLatLng(userCoord), 14, { animate: true });
+  }, [recenterNonce, userCoord]);
+
+  // Fit bounds when selected trail or focused park changes
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || fitNonce <= 0 || typeof window === "undefined") return;
+    const L = require("leaflet") as typeof import("leaflet");
+    const pts = trail
+      ? gpsRoute(trail)
+      : (focusTrails?.length ? focusTrails : allTrails ?? []).flatMap((t) =>
+          gpsRoute(t),
+        );
+    if (pts.length) {
+      map.fitBounds(L.latLngBounds(pts.map(toLatLng)), {
+        paddingTopLeft: [28, 76],
+        paddingBottomRight: [28, Math.min(300, bottomInset)],
+        maxZoom: 15,
+        animate: true,
+      });
+    }
+  }, [fitNonce, trail, focusTrails, allTrails, bottomInset]);
 
   useEffect(() => {
     return () => {
@@ -214,6 +298,8 @@ export function Topo({
       style={{
         position: "absolute",
         inset: 0,
+        zIndex: 0,
+        isolation: "isolate",
         backgroundColor: "#dce2d5",
         overflow: "hidden",
       }}
@@ -222,11 +308,11 @@ export function Topo({
       <div
         style={{
           position: "absolute",
-          right: 6,
-          bottom: 4,
+          left: 10,
+          bottom: full ? Math.max(8, bottomInset - 16) : 6,
           zIndex: 450,
           pointerEvents: "none",
-          background: "rgba(245, 240, 230, 0.78)",
+          background: "rgba(245, 240, 230, 0.86)",
           color: "#1A3326",
           fontSize: 9,
           padding: "2px 6px",
@@ -234,20 +320,33 @@ export function Topo({
           fontFamily: "monospace",
         }}
       >
-        USGS Topo · © OpenStreetMap contributors · USFS
+        USGS {layer === "satellite" ? "Imagery" : "Topo"} · © OSM · USFS
       </div>
     </div>
   );
 }
 
-export function Profile({ trail }: { trail: Trail }) {
-  const p = route(trail).map(([x, y], i, points) => [
-    (300 * i) / (points.length - 1),
+export function Profile({
+  trail,
+  progress,
+}: {
+  trail: Trail;
+  progress?: number;
+}) {
+  const pts = route(trail).map(([x, y], i, points) => [
+    (300 * i) / Math.max(1, points.length - 1),
     trail.is_summit
       ? y * 0.56 + Math.sin(i * 2) * 5
       : 36 + Math.sin(x) * 12 + Math.cos(y) * 9,
   ]);
-  const data = p.map((a) => a.join(",")).join(" ");
+  const data = pts.map((a) => a.join(",")).join(" ");
+  const clamped =
+    progress !== undefined ? Math.min(1, Math.max(0, progress)) : undefined;
+  const dotIdx =
+    clamped !== undefined
+      ? Math.min(pts.length - 1, Math.round(clamped * (pts.length - 1)))
+      : -1;
+  const dot = dotIdx >= 0 ? pts[dotIdx] : null;
   return (
     <Svg
       width="100%"
@@ -257,6 +356,19 @@ export function Profile({ trail }: { trail: Trail }) {
     >
       <Polygon points={"0,64 " + data + " 300,64"} fill="#d4a02444" />
       <SvgPolyline points={data} stroke={sienna} fill="none" strokeWidth={2} />
+      {dot && (
+        <>
+          <Circle cx={dot[0]} cy={dot[1]} r={6} fill="#d4a02455" />
+          <Circle
+            cx={dot[0]}
+            cy={dot[1]}
+            r={3.5}
+            fill={gold}
+            stroke={pine}
+            strokeWidth={1.5}
+          />
+        </>
+      )}
     </Svg>
   );
 }

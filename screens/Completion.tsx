@@ -238,12 +238,11 @@ export function Completion({
     <ScrollView style={s.body} contentContainerStyle={{ paddingBottom: 16 }}>
       <View style={{ height: 267 }}>
         <Topo
-          full
-          trail={t}
-          fraction={e.simulation ? Math.min(1, e.seconds / 60) : 1}
-          normalized
-          track={e.track}
-          native={!e.simulation}
+          interactive={false}
+          trail={e.recorded && e.gpsTrack?.length ? null : t}
+          fraction={e.simulation ? 0 : 1}
+          track={e.gpsTrack ?? []}
+          native={Boolean(e.gpsTrack?.length)}
         />
         <View style={[s.pill, { margin: 18 }]}>
           <Text style={s.label}>✓ {tag}</Text>

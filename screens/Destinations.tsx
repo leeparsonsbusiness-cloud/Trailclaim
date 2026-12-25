@@ -23,8 +23,9 @@ import { pine, gold, cream } from "../theme/tokens";
 import { useAuth } from "../services/supabase/AuthContext";
 import { AuthSheet } from "../components/AuthSheet";
 function Territory() {
-  const { percent, done, park, choosePark } = useTrailclaimStore();
+  const { percent, done, park, choosePark, history } = useTrailclaimStore();
   const { parks, trails } = useCatalog();
+  const customTracks = history.filter((h) => h.recorded && h.track.length > 1);
   return (
     <>
       <Text style={s.sub}>Claimed Territory</Text>
@@ -54,6 +55,22 @@ function Territory() {
                 />
               );
             })}
+          {customTracks.map((h, i) => {
+            const points = h.track
+              .map(([x, y]) => [x * 2.2 + 40 + ((i * 25) % 60), y * 1.1 + 14].join(","))
+              .join(" ");
+            return (
+              <Polyline
+                key={`custom-${h.date}`}
+                points={points}
+                stroke={gold}
+                fill="none"
+                strokeWidth={3.5}
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              />
+            );
+          })}
         </Svg>
         <Text
           style={[
@@ -67,7 +84,10 @@ function Territory() {
             },
           ]}
         >
-          {park.name} · Illustrative
+          {park.name}
+          {customTracks.length
+            ? ` · +${customTracks.length} Personal Gold`
+            : " · Territory"}
         </Text>
       </View>
       {parks.map((a) => (
@@ -88,8 +108,8 @@ function Territory() {
         </Pressable>
       ))}
       <Text style={s.small}>
-        Select a park for Home. Gold includes local simulations and sample
-        milestones.
+        Select a park for Home. Curated claims and personal GPS recordings light
+        up in gold.
       </Text>
     </>
   );
@@ -227,11 +247,10 @@ function ProfileScreen(p: Props) {
           {e.recorded && (
             <View style={{ height: 135, borderRadius: 12, overflow: "hidden" }}>
               <Topo
-                normalized
-                native={!e.simulation}
-                track={e.track}
-                trail={e.trail}
-                fraction={Math.min(1, e.seconds / 60)}
+                interactive={false}
+                native={Boolean(e.gpsTrack?.length)}
+                track={e.gpsTrack ?? []}
+                trail={e.gpsTrack?.length ? null : e.trail}
               />
             </View>
           )}

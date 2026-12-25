@@ -1,18 +1,23 @@
-import { useMemo } from "react";
+import { useEffect, useMemo, useRef } from "react";
 import { View, Text, StyleSheet } from "react-native";
-import Svg, { Polyline, Polygon } from "react-native-svg";
+import Svg, { Polyline, Polygon, Circle } from "react-native-svg";
 import {
   Map,
   Camera,
   GeoJSONSource,
   Layer,
   NativeUserLocation,
+  type CameraRef,
   type LngLatBounds,
 } from "@maplibre/maplibre-react-native";
-import { pine, gold, mono, sienna } from "../theme/tokens";
+import { pine, gold, mono, sienna, cream } from "../theme/tokens";
 import { Point, gpsRoute, route, segment } from "../data/hikes";
 import type { Trail } from "../types/schema";
-import { USGS_TOPO_STYLE } from "../services/offline/mapStyle";
+import {
+  USGS_SATELLITE_STYLE,
+  USGS_TOPO_STYLE,
+  type MapLayerKind,
+} from "../services/offline/mapStyle";
 
 function boundsFor(points: Point[]): LngLatBounds {
   let west = Infinity,
@@ -25,31 +30,134 @@ function boundsFor(points: Point[]): LngLatBounds {
     if (lat < south) south = lat;
     if (lat > north) north = lat;
   }
-  const padLng = Math.max(0.002, (east - west) * 0.15);
-  const padLat = Math.max(0.002, (north - south) * 0.15);
+  const padLng = Math.max(0.0025, (east - west) * 0.18);
+  const padLat = Math.max(0.0025, (north - south) * 0.18);
   return [west - padLng, south - padLat, east + padLng, north + padLat];
 }
 
 export function Topo({
   trail,
+  allTrails,
+  focusTrails,
+  claimedIds = [],
+  onSelectTrail,
   fraction,
   track = [],
   native = false,
   full = false,
+  interactive = true,
+  layer = "topo",
+  showUserLocation = true,
+  userCoord = null,
+  recenterNonce = 0,
+  fitNonce = 0,
+  bottomInset = 240,
 }: {
-  trail: Trail;
+  trail?: Trail | null;
+  allTrails?: Trail[];
+  focusTrails?: Trail[];
+  claimedIds?: string[];
+  onSelectTrail?: (trailId: string) => void;
   fraction?: number;
   track?: Point[];
   native?: boolean;
   normalized?: boolean;
   full?: boolean;
+  interactive?: boolean;
+  layer?: MapLayerKind;
+  showUserLocation?: boolean;
+  userCoord?: Point | null;
+  recenterNonce?: number;
+  fitNonce?: number;
+  bottomInset?: number;
 }) {
-  const trailPts = useMemo(() => gpsRoute(trail), [trail]);
-  const bounds = useMemo(() => boundsFor(trailPts), [trailPts]);
+  const cameraRef = useRef<CameraRef>(null);
+  const trailPts = useMemo(
+    () => (trail ? gpsRoute(trail) : []),
+    [trail],
+  );
+
+  const focusPts = useMemo(() => {
+    const list = focusTrails?.length ? focusTrails : allTrails ?? [];
+    return list.flatMap((t) => gpsRoute(t));
+  }, [focusTrails, allTrails]);
+
+  const initialBounds = useMemo(() => {
+    if (trailPts.length) return boundsFor(trailPts);
+    if (track.length > 1) return boundsFor(track);
+    if (focusPts.length) return boundsFor(focusPts);
+    return [-118.25, 34.12, -117.7, 34.42] as LngLatBounds;
+  }, [trailPts, track, focusPts]);
+
+  // Smoothly fly to user's live GPS blue dot when My Location button is tapped
+  useEffect(() => {
+    if (recenterNonce > 0 && userCoord) {
+      cameraRef.current?.easeTo({
+        center: userCoord,
+        zoom: 14.2,
+        duration: 500,
+      });
+    }
+  }, [recenterNonce, userCoord]);
+
+  // Smoothly frame selected trail (or focused park trails) whenever fitNonce increments
+  useEffect(() => {
+    if (fitNonce <= 0) return;
+    const target = trailPts.length ? trailPts : focusPts;
+    if (target.length) {
+      cameraRef.current?.fitBounds(boundsFor(target), {
+        padding: { top: 96, right: 32, bottom: bottomInset, left: 32 },
+        duration: 500,
+      });
+    }
+  }, [fitNonce, trailPts, focusPts, bottomInset]);
+
+  const otherTrailsGeoJson = useMemo(() => {
+    const others = (allTrails ?? []).filter((t) => t.id !== trail?.id);
+    return {
+      type: "FeatureCollection" as const,
+      features: others.map((t) => ({
+        type: "Feature" as const,
+        id: t.id,
+        properties: {
+          id: t.id,
+          claimed: claimedIds.includes(t.id) ? 1 : 0,
+        },
+        geometry: {
+          type: "LineString" as const,
+          coordinates: gpsRoute(t),
+        },
+      })),
+    };
+  }, [allTrails, trail?.id, claimedIds]);
+
+  const trailheadPinsGeoJson = useMemo(() => {
+    const list = allTrails ?? (trail ? [trail] : []);
+    return {
+      type: "FeatureCollection" as const,
+      features: list.map((t) => {
+        const pts = gpsRoute(t);
+        return {
+          type: "Feature" as const,
+          id: t.id,
+          properties: {
+            id: t.id,
+            selected: t.id === trail?.id ? 1 : 0,
+            claimed: claimedIds.includes(t.id) ? 1 : 0,
+          },
+          geometry: {
+            type: "Point" as const,
+            coordinates: pts[0],
+          },
+        };
+      }),
+    };
+  }, [allTrails, trail, claimedIds]);
 
   const paintedPts = useMemo(() => {
     if (native) return track.length > 1 ? track : [];
-    return segment(trailPts, fraction ?? 1);
+    if (!trailPts.length) return [];
+    return segment(trailPts, fraction ?? 0);
   }, [native, track, trailPts, fraction]);
 
   const baseGeoJson = useMemo(
@@ -58,7 +166,13 @@ export function Topo({
       properties: {},
       geometry: {
         type: "LineString" as const,
-        coordinates: trailPts,
+        coordinates:
+          trailPts.length >= 2
+            ? trailPts
+            : [
+                [-118.12, 34.2],
+                [-118.12, 34.2],
+              ],
       },
     }),
     [trailPts],
@@ -73,55 +187,48 @@ export function Topo({
         coordinates:
           paintedPts.length > 1
             ? paintedPts
-            : trailPts.slice(0, Math.min(2, trailPts.length)),
+            : [
+                [-118.12, 34.2],
+                [-118.12, 34.2],
+              ],
       },
     }),
-    [paintedPts, trailPts],
+    [paintedPts],
   );
 
-  const pinsGeoJson = useMemo(() => {
-    const start = trailPts[0];
+  const summitPinGeoJson = useMemo(() => {
     const end = trailPts[trailPts.length - 1];
     return {
       type: "FeatureCollection" as const,
-      features: [
-        ...(start
-          ? [
-              {
-                type: "Feature" as const,
-                properties: { kind: "start" },
-                geometry: { type: "Point" as const, coordinates: start },
-              },
-            ]
-          : []),
-        ...(end
-          ? [
-              {
-                type: "Feature" as const,
-                properties: { kind: trail.is_summit ? "summit" : "end" },
-                geometry: { type: "Point" as const, coordinates: end },
-              },
-            ]
-          : []),
-      ],
+      features: end
+        ? [
+            {
+              type: "Feature" as const,
+              properties: { summit: trail?.is_summit ? 1 : 0 },
+              geometry: { type: "Point" as const, coordinates: end },
+            },
+          ]
+        : [],
     };
-  }, [trailPts, trail.is_summit]);
+  }, [trailPts, trail?.is_summit]);
 
   const hasGold = paintedPts.length > 1;
+  const activeStyle = layer === "satellite" ? USGS_SATELLITE_STYLE : USGS_TOPO_STYLE;
+  const isSelectedClaimed = Boolean(trail && claimedIds.includes(trail.id));
 
   return (
     <View
       style={[
         StyleSheet.absoluteFill,
-        { backgroundColor: "#dce2d5", overflow: "hidden" },
+        { backgroundColor: "#dce2d5", overflow: "hidden", zIndex: 0 },
       ]}
     >
       <Map
         style={StyleSheet.absoluteFill}
-        mapStyle={USGS_TOPO_STYLE}
-        dragPan={full}
-        touchZoom={full}
-        doubleTapZoom={full}
+        mapStyle={activeStyle}
+        dragPan={interactive}
+        touchZoom={interactive}
+        doubleTapZoom={interactive}
         touchRotate={false}
         touchPitch={false}
         logo={false}
@@ -129,29 +236,72 @@ export function Topo({
         compass={full}
       >
         <Camera
-          key={trail.id + (full ? "-full" : "-mini")}
-          initialViewState={{
-            bounds,
-            padding: full
-              ? { top: 96, right: 32, bottom: 240, left: 32 }
-              : { top: 18, right: 18, bottom: 18, left: 18 },
-          }}
+          ref={cameraRef}
+          initialViewState={
+            userCoord && !trail
+              ? { center: userCoord, zoom: 12.5 }
+              : {
+                  bounds: initialBounds,
+                  padding: full
+                    ? { top: 96, right: 32, bottom: bottomInset, left: 32 }
+                    : { top: 24, right: 24, bottom: 24, left: 24 },
+                }
+          }
           maxZoom={16}
         />
 
-        <GeoJSONSource id="trail-base" data={baseGeoJson}>
-          <Layer
-            id="trail-base-line"
-            type="line"
-            layout={{ "line-cap": "round", "line-join": "round" }}
-            paint={{
-              "line-color": pine,
-              "line-width": full ? 3.5 : 2.5,
-              "line-dasharray": [2, 2],
-              "line-opacity": 0.8,
+        {otherTrailsGeoJson.features.length > 0 && (
+          <GeoJSONSource
+            id="other-trails"
+            data={otherTrailsGeoJson}
+            onPress={(e) => {
+              const id = e.nativeEvent.features?.[0]?.properties?.id;
+              if (typeof id === "string") onSelectTrail?.(id);
             }}
-          />
-        </GeoJSONSource>
+          >
+            <Layer
+              id="other-trails-line"
+              type="line"
+              layout={{ "line-cap": "round", "line-join": "round" }}
+              paint={{
+                "line-color": [
+                  "case",
+                  ["==", ["get", "claimed"], 1],
+                  gold,
+                  pine,
+                ],
+                "line-width": 2.6,
+                "line-opacity": 0.65,
+              }}
+            />
+          </GeoJSONSource>
+        )}
+
+        {trailPts.length >= 2 && (
+          <GeoJSONSource id="trail-base" data={baseGeoJson}>
+            <Layer
+              id="trail-base-casing"
+              type="line"
+              layout={{ "line-cap": "round", "line-join": "round" }}
+              paint={{
+                "line-color": cream,
+                "line-width": 6,
+                "line-opacity": 0.72,
+              }}
+            />
+            <Layer
+              id="trail-base-line"
+              type="line"
+              layout={{ "line-cap": "round", "line-join": "round" }}
+              paint={{
+                "line-color": isSelectedClaimed ? gold : pine,
+                "line-width": 3.5,
+                "line-dasharray": isSelectedClaimed ? [1, 0] : [2, 2],
+                "line-opacity": 0.92,
+              }}
+            />
+          </GeoJSONSource>
+        )}
 
         {hasGold && (
           <GeoJSONSource id="trail-gold" data={goldGeoJson}>
@@ -161,8 +311,8 @@ export function Topo({
               layout={{ "line-cap": "round", "line-join": "round" }}
               paint={{
                 "line-color": gold,
-                "line-width": full ? 10 : 6,
-                "line-opacity": 0.34,
+                "line-width": 11,
+                "line-opacity": 0.36,
               }}
             />
             <Layer
@@ -171,42 +321,77 @@ export function Topo({
               layout={{ "line-cap": "round", "line-join": "round" }}
               paint={{
                 "line-color": gold,
-                "line-width": full ? 4.5 : 3,
+                "line-width": 4.5,
                 "line-opacity": 1,
               }}
             />
           </GeoJSONSource>
         )}
 
-        <GeoJSONSource id="trail-pins" data={pinsGeoJson}>
-          <Layer
-            id="trail-pin-dots"
-            type="circle"
-            paint={{
-              "circle-radius": full ? 6.5 : 4.5,
-              "circle-color": [
-                "match",
-                ["get", "kind"],
-                "summit",
-                gold,
-                pine,
-              ],
-              "circle-stroke-color": "#F5F0E6",
-              "circle-stroke-width": 2,
+        {trailheadPinsGeoJson.features.length > 0 && (
+          <GeoJSONSource
+            id="trailhead-pins"
+            data={trailheadPinsGeoJson}
+            onPress={(e) => {
+              const id = e.nativeEvent.features?.[0]?.properties?.id;
+              if (typeof id === "string") onSelectTrail?.(id);
             }}
-          />
-        </GeoJSONSource>
+          >
+            <Layer
+              id="trailhead-pin-dots"
+              type="circle"
+              paint={{
+                "circle-radius": [
+                  "case",
+                  ["==", ["get", "selected"], 1],
+                  8.5,
+                  6.5,
+                ],
+                "circle-color": [
+                  "case",
+                  ["==", ["get", "selected"], 1],
+                  sienna,
+                  ["==", ["get", "claimed"], 1],
+                  gold,
+                  pine,
+                ],
+                "circle-stroke-color": cream,
+                "circle-stroke-width": 2.5,
+              }}
+            />
+          </GeoJSONSource>
+        )}
 
-        {full && native && <NativeUserLocation />}
+        {summitPinGeoJson.features.length > 0 && (
+          <GeoJSONSource id="summit-pin" data={summitPinGeoJson}>
+            <Layer
+              id="summit-pin-dot"
+              type="circle"
+              paint={{
+                "circle-radius": 6.5,
+                "circle-color": [
+                  "case",
+                  ["==", ["get", "summit"], 1],
+                  gold,
+                  pine,
+                ],
+                "circle-stroke-color": cream,
+                "circle-stroke-width": 2,
+              }}
+            />
+          </GeoJSONSource>
+        )}
+
+        {showUserLocation && <NativeUserLocation />}
       </Map>
 
       <Text
         style={{
           position: "absolute",
-          right: 6,
-          bottom: 4,
+          left: 10,
+          bottom: full ? Math.max(8, bottomInset - 16) : 6,
           fontFamily: mono,
-          fontSize: 9,
+          fontSize: 8.5,
           color: pine,
           backgroundColor: "#f5f0e6cc",
           paddingHorizontal: 6,
@@ -214,20 +399,33 @@ export function Topo({
           borderRadius: 6,
         }}
       >
-        USGS Topo · © OpenStreetMap contributors · USFS
+        USGS {layer === "satellite" ? "Imagery" : "Topo"} · © OSM · USFS
       </Text>
     </View>
   );
 }
 
-export function Profile({ trail }: { trail: Trail }) {
-  const p = route(trail).map(([x, y], i, points) => [
-    (300 * i) / (points.length - 1),
+export function Profile({
+  trail,
+  progress,
+}: {
+  trail: Trail;
+  progress?: number;
+}) {
+  const pts = route(trail).map(([x, y], i, points) => [
+    (300 * i) / Math.max(1, points.length - 1),
     trail.is_summit
       ? y * 0.56 + Math.sin(i * 2) * 5
       : 36 + Math.sin(x) * 12 + Math.cos(y) * 9,
   ]);
-  const data = p.map((a) => a.join(",")).join(" ");
+  const data = pts.map((a) => a.join(",")).join(" ");
+  const clamped =
+    progress !== undefined ? Math.min(1, Math.max(0, progress)) : undefined;
+  const dotIdx =
+    clamped !== undefined
+      ? Math.min(pts.length - 1, Math.round(clamped * (pts.length - 1)))
+      : -1;
+  const dot = dotIdx >= 0 ? pts[dotIdx] : null;
   return (
     <Svg
       width="100%"
@@ -237,6 +435,19 @@ export function Profile({ trail }: { trail: Trail }) {
     >
       <Polygon points={"0,64 " + data + " 300,64"} fill="#d4a02444" />
       <Polyline points={data} stroke={sienna} fill="none" strokeWidth={2} />
+      {dot && (
+        <>
+          <Circle cx={dot[0]} cy={dot[1]} r={6} fill="#d4a02455" />
+          <Circle
+            cx={dot[0]}
+            cy={dot[1]}
+            r={3.5}
+            fill={gold}
+            stroke={pine}
+            strokeWidth={1.5}
+          />
+        </>
+      )}
     </Svg>
   );
 }

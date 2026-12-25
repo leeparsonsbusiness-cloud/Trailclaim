@@ -49,6 +49,23 @@ export async function loadPackRecord(
   return raw ? (JSON.parse(raw) as StoredPackRecord) : null;
 }
 
+export async function listAllPackRecords(): Promise<StoredPackRecord[]> {
+  if (typeof window === "undefined") return [];
+  const keys = await AsyncStorage.getAllKeys();
+  const packKeys = keys.filter((k) => k.startsWith(WEB_PACK_KEY));
+  if (!packKeys.length) return [];
+  const entries = await AsyncStorage.multiGet(packKeys);
+  return entries
+    .map(([, v]) => (v ? (JSON.parse(v) as StoredPackRecord) : null))
+    .filter((x): x is StoredPackRecord => Boolean(x))
+    .sort((a, b) => b.downloadedAt - a.downloadedAt);
+}
+
+export async function deletePackRecord(trailId: string): Promise<void> {
+  if (typeof window === "undefined") return;
+  await AsyncStorage.removeItem(WEB_PACK_KEY + trailId);
+}
+
 export async function saveQueuedHike(
   localId: string,
   trailId: string,

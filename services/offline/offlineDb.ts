@@ -144,6 +144,30 @@ export async function loadPackRecord(
   };
 }
 
+export async function listAllPackRecords(): Promise<StoredPackRecord[]> {
+  const rows = getDb().getAllSync<{
+    trail_id: string;
+    native_pack_id: string | null;
+    size_mb: number;
+    downloaded_at: number;
+    metadata_json: string;
+  }>(
+    `SELECT trail_id, native_pack_id, size_mb, downloaded_at, metadata_json
+     FROM trail_packs ORDER BY downloaded_at DESC`,
+  );
+  return rows.map((row) => ({
+    trailId: row.trail_id,
+    nativePackId: row.native_pack_id,
+    sizeMb: row.size_mb,
+    downloadedAt: row.downloaded_at,
+    metadataJson: row.metadata_json,
+  }));
+}
+
+export async function deletePackRecord(trailId: string): Promise<void> {
+  getDb().runSync(`DELETE FROM trail_packs WHERE trail_id = ?`, trailId);
+}
+
 export interface StoredQueuedHike {
   localId: string;
   trailId: string;

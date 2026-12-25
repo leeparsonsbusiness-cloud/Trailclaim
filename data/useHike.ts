@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
-import { Platform, AppState } from "react-native";
+import { Platform, AppState, Vibration } from "react-native";
 import * as Location from "expo-location";
-import { distance, Point } from "./hikes";
+import { distance, gpsRoute, Point } from "./hikes";
 import type { Trail } from "../types/schema";
 import {
   startBackgroundTracking,
@@ -10,10 +10,38 @@ import {
 } from "../services/gps/backgroundTracker";
 import { appendBreadcrumb } from "../services/offline/offlineDb";
 
-export const simulation = Platform.OS === "web";
+// Live GPS runs on native iOS/Android only — no fake 60s auto-walk on web.
+export const isWebPreview = Platform.OS === "web";
+
+function pointToSegmentFeet(p: Point, a: Point, b: Point): number {
+  const cosLat = Math.cos(((a[1] + b[1]) * Math.PI) / 360);
+  const px = (p[0] - a[0]) * cosLat;
+  const py = p[1] - a[1];
+  const bx = (b[0] - a[0]) * cosLat;
+  const by = b[1] - a[1];
+  const lenSq = bx * bx + by * by;
+  const t = lenSq > 0 ? Math.max(0, Math.min(1, (px * bx + py * by) / lenSq)) : 0;
+  const proj: Point = [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
+  return distance(p, proj) * 5280;
+}
+
+export function distanceToTrailFeet(point: Point, routePts: Point[]): number | null {
+  if (routePts.length < 2) return null;
+  let minFt = Infinity;
+  for (let i = 1; i < routePts.length; i++) {
+    const d = pointToSegmentFeet(point, routePts[i - 1], routePts[i]);
+    if (d < minFt) minFt = d;
+  }
+  return Number.isFinite(minFt) ? Math.round(minFt) : null;
+}
 
 function computeStatsFromPoints(
-  crumbs: Array<{ lng: number; lat: number; altitudeM: number | null; recordedAt: number }>,
+  crumbs: Array<{
+    lng: number;
+    lat: number;
+    altitudeM: number | null;
+    recordedAt: number;
+  }>,
 ) {
   let miles = 0;
   let gainFt = 0;
@@ -47,16 +75,18 @@ function computeStatsFromPoints(
   return { miles, gain: Math.round(gainFt), maxSpeedMph, track: pts };
 }
 
-export function useHike(trail: Trail, active: boolean) {
-  // Start paused on web simulation so the map never auto-moves until Play is tapped.
-  const [paused, pause] = useState(simulation);
+export function useHike(trail: Trail, active: boolean, isCustomRecording = false) {
+  // Manual pause ONLY (no auto-pause).
+  const [paused, pause] = useState(false);
   const [seconds, time] = useState(0);
   const [miles, mileage] = useState(0);
   const [gain, climb] = useState(0);
   const [maxSpeedMph, setMaxSpeed] = useState(0);
   const [track, trace] = useState<Point[]>([]);
+  const [currentCoord, setCurrentCoord] = useState<Point | null>(null);
+  const [offTrailFt, setOffTrailFt] = useState<number | null>(null);
   const [status, signal] = useState(
-    simulation ? "Demo paused" : "Acquiring GPS",
+    isWebPreview ? "iOS app required for GPS" : "Acquiring GPS",
   );
   const [rocks, scan] = useState<string[]>([]);
   const [rockPhotos, setRockPhotos] = useState<Record<string, string>>({});
@@ -65,10 +95,28 @@ export function useHike(trail: Trail, active: boolean) {
   const sessionIdRef = useRef(`hike-${trail.id}-${Date.now()}`);
   const millis = useRef(0);
   const anchor = useRef(Date.now());
+  const lastBuzzRef = useRef(0);
 
-  // Timer continues running in background on native (only pauses if user explicitly taps Pause)
+  // Reset session metrics whenever a new hike starts
   useEffect(() => {
-    if (!active || paused) return;
+    if (!active) return;
+    sessionIdRef.current = `hike-${trail.id}-${Date.now()}`;
+    millis.current = 0;
+    anchor.current = Date.now();
+    pause(false);
+    time(0);
+    mileage(0);
+    climb(0);
+    setMaxSpeed(0);
+    trace([]);
+    setOffTrailFt(null);
+    scan([]);
+    setRockPhotos({});
+  }, [active, trail.id]);
+
+  // Manual-only timer (continues in background while phone is locked)
+  useEffect(() => {
+    if (!active || paused || isWebPreview) return;
     anchor.current = Date.now() - millis.current;
     const timer = setInterval(
       () => time(Math.floor((Date.now() - anchor.current) / 1000)),
@@ -80,9 +128,9 @@ export function useHike(trail: Trail, active: boolean) {
     };
   }, [active, paused]);
 
-  // Hydrate any GPS breadcrumbs recorded in SQLite while phone was locked in pocket
+  // Hydrate breadcrumbs recorded in SQLite while screen was locked
   useEffect(() => {
-    if (!active || simulation) return;
+    if (!active || isWebPreview) return;
     const sub = AppState.addEventListener("change", (nextState) => {
       if (nextState === "active") {
         void readSessionBreadcrumbs(sessionIdRef.current).then((crumbs) => {
@@ -92,16 +140,18 @@ export function useHike(trail: Trail, active: boolean) {
           climb(stats.gain);
           setMaxSpeed(stats.maxSpeedMph);
           trace(stats.track);
+          const latest = stats.track[stats.track.length - 1];
+          if (latest) setCurrentCoord(latest);
         });
       }
     });
     return () => sub.remove();
   }, [active]);
 
-  // Real GPS tracking: background TaskManager + SQLite on EAS Dev Build, foreground fallback in Expo Go
+  // Live GPS tracking + Off-Trail alert (> 150 ft from curated route)
   useEffect(() => {
-    if (!active || paused || simulation) {
-      if (!active && !simulation) void stopBackgroundTracking();
+    if (!active || paused || isWebPreview) {
+      if (!active && !isWebPreview) void stopBackgroundTracking();
       return;
     }
     let stopped = false;
@@ -109,6 +159,7 @@ export function useHike(trail: Trail, active: boolean) {
     let prior: Location.LocationObject | undefined;
     let alt: number | null = null;
     const sessionId = sessionIdRef.current;
+    const routePts = isCustomRecording ? [] : gpsRoute(trail);
 
     async function start() {
       signal("Acquiring GPS");
@@ -143,7 +194,18 @@ export function useHike(trail: Trail, active: boolean) {
             return;
           }
           const point: Point = [longitude, latitude];
+          setCurrentCoord(point);
           signal(`${modeTag} ±${Math.round(accuracy)} m`);
+
+          // Real Off-Trail check (> 150 ft from surveyed route on curated trails)
+          if (!isCustomRecording && routePts.length >= 2) {
+            const ft = distanceToTrailFeet(point, routePts);
+            setOffTrailFt(ft);
+            if (ft !== null && ft > 150 && Date.now() - lastBuzzRef.current > 30000) {
+              lastBuzzRef.current = Date.now();
+              Vibration.vibrate(250);
+            }
+          }
 
           if (bgResult.mode === "foreground") {
             void appendBreadcrumb({
@@ -201,21 +263,10 @@ export function useHike(trail: Trail, active: boolean) {
       stopped = true;
       watch?.remove();
     };
-  }, [active, paused, attempt, trail.id]);
+  }, [active, paused, attempt, trail.id, isCustomRecording]);
 
-  const fraction = Math.min(
-    1,
-    simulation ? seconds / 60 : miles / trail.distance_mi,
-  );
-
-  function jumpTo(targetFraction: number) {
-    if (!simulation) return;
-    const clamped = Math.min(1, Math.max(0, targetFraction));
-    const targetSec = Math.round(clamped * 60);
-    millis.current = targetSec * 1000;
-    anchor.current = Date.now() - millis.current;
-    time(targetSec);
-  }
+  const fraction = Math.min(1, miles / Math.max(0.1, trail.distance_mi));
+  const isOffTrail = !isCustomRecording && offTrailFt !== null && offTrailFt > 150;
 
   return {
     paused,
@@ -223,16 +274,18 @@ export function useHike(trail: Trail, active: boolean) {
     status,
     seconds,
     track,
+    currentCoord,
+    offTrailFt,
+    isOffTrail,
     rocks,
     rockPhotos,
     maxSpeedMph,
     scan,
     attachPhoto: (name: string, uri: string) =>
       setRockPhotos((prev) => ({ ...prev, [name]: uri })),
-    jumpTo,
     fraction,
     retry: () => retry((n) => n + 1),
-    miles: simulation ? trail.distance_mi * fraction : miles,
-    gain: Math.round(simulation ? trail.elevation_gain_ft * fraction : gain),
+    miles,
+    gain: Math.round(gain),
   };
 }

@@ -20,6 +20,7 @@ export type Outing = {
   simulation: boolean;
   recorded: boolean;
   track: Point[];
+  gpsTrack?: Point[];
   verification?: HikeVerification;
 };
 export type Point = [number, number];

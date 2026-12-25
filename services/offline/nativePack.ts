@@ -1,30 +1,90 @@
 import { OfflineManager } from "@maplibre/maplibre-react-native";
 import { USGS_TOPO_STYLE_URL } from "./mapStyle";
 
+export interface NativePackDownloadResult {
+  packId: string | null;
+  sizeMb: number;
+  error?: string;
+}
+
 export async function downloadNativeTilePack(
-  trailId: string,
-  trailName: string,
+  packKey: string,
+  label: string,
   bounds: [number, number, number, number],
+  maxZoom: number,
   onProgress?: (percent: number) => void,
-): Promise<string | null> {
-  try {
-    const pack = await OfflineManager.createPack(
+): Promise<NativePackDownloadResult> {
+  return new Promise((resolve) => {
+    let settled = false;
+    let lastBytes = 0;
+    let createdId: string | null = null;
+
+    const finish = (res: NativePackDownloadResult) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      if (createdId) OfflineManager.removeListener(createdId);
+      resolve(res);
+    };
+
+    const timer = setTimeout(() => {
+      finish({
+        packId: createdId,
+        sizeMb: Math.max(0.5, +(lastBytes / (1024 * 1024)).toFixed(1)),
+        error: createdId
+          ? undefined
+          : "Download timed out. Check connection and try again.",
+      });
+    }, 90000);
+
+    OfflineManager.createPack(
       {
         mapStyle: USGS_TOPO_STYLE_URL,
         bounds,
         minZoom: 11,
-        maxZoom: 15,
-        metadata: { trailId, name: trailName },
+        maxZoom,
+        metadata: { packKey, name: label },
       },
-      (_region, status) => {
-        onProgress?.(Math.round(status.percentage ?? 0));
+      (region, status) => {
+        createdId = region.id;
+        lastBytes = status.completedResourceSize ?? lastBytes;
+        const pct = Math.min(100, Math.round(status.percentage ?? 0));
+        onProgress?.(pct);
+        if (status.state === "complete" || pct >= 100) {
+          finish({
+            packId: region.id,
+            sizeMb: Math.max(0.5, +(lastBytes / (1024 * 1024)).toFixed(1)),
+          });
+        }
       },
-      () => {
-        // Handled cleanly if network drops mid-download
+      (_region, err) => {
+        finish({
+          packId: null,
+          sizeMb: 0,
+          error: err?.message || "Offline tile download failed.",
+        });
       },
-    );
-    return pack.id;
+    )
+      .then((pack) => {
+        createdId = pack.id;
+      })
+      .catch((e: unknown) => {
+        finish({
+          packId: null,
+          sizeMb: 0,
+          error: e instanceof Error ? e.message : "Offline map unavailable.",
+        });
+      });
+  });
+}
+
+export async function deleteNativeTilePack(
+  nativePackId: string | null,
+): Promise<void> {
+  if (!nativePackId) return;
+  try {
+    await OfflineManager.deletePack(nativePackId);
   } catch {
-    return null;
+    // Pack may already be absent
   }
 }

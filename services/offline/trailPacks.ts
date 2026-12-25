@@ -1,8 +1,13 @@
 import type { Trail } from "../../types/schema";
 import { gpsRoute, type Point } from "../../data/hikes";
 import { supabase } from "../supabase/client";
-import { downloadNativeTilePack } from "./nativePack";
 import {
+  deleteNativeTilePack,
+  downloadNativeTilePack,
+} from "./nativePack";
+import {
+  deletePackRecord,
+  listAllPackRecords,
   listPendingHikes,
   loadPackRecord,
   markHikeSynced,
@@ -12,6 +17,7 @@ import {
 
 export interface OfflineTrailPack {
   trailId: string;
+  kind: "trail" | "park";
   name: string;
   distanceMi: number;
   elevationGainFt: number;
@@ -41,7 +47,10 @@ export interface HikeVerificationResult {
   synced: boolean;
 }
 
-function trailBounds(points: Point[]): [number, number, number, number] {
+function boundsForPoints(
+  points: Point[],
+  pad: number,
+): [number, number, number, number] {
   let west = Infinity,
     south = Infinity,
     east = -Infinity,
@@ -52,18 +61,13 @@ function trailBounds(points: Point[]): [number, number, number, number] {
     if (lat < south) south = lat;
     if (lat > north) north = lat;
   }
-  const pad = 0.015; // ~1 mile corridor around the trail
   return [west - pad, south - pad, east + pad, north + pad];
 }
 
-/**
- * Downloads trail metadata from Supabase (when online) AND on native iOS/Android
- * downloads real offline USGS Topo map tiles via MapLibre OfflineManager.
- */
 export async function downloadTrailPack(
   trail: Trail,
   onProgress?: (percent: number) => void,
-): Promise<OfflineTrailPack> {
+): Promise<{ pack?: OfflineTrailPack; error?: string }> {
   let remote: {
     summit_elevation_ft?: number | null;
     elevation_profile?: number[];
@@ -79,20 +83,23 @@ export async function downloadTrailPack(
         .maybeSingle();
       if (data) remote = data;
     } catch {
-      // Offline fallback
+      // Offline metadata fallback
     }
   }
 
-  const bounds = trailBounds(gpsRoute(trail));
-  const nativePackId = await downloadNativeTilePack(
+  const bounds = boundsForPoints(gpsRoute(trail), 0.014);
+  const nativeRes = await downloadNativeTilePack(
     trail.id,
     trail.name,
     bounds,
+    15,
     onProgress,
   );
+  if (nativeRes.error) return { error: nativeRes.error };
 
   const pack: OfflineTrailPack = {
     trailId: trail.id,
+    kind: "trail",
     name: trail.name,
     distanceMi: trail.distance_mi,
     elevationGainFt: trail.elevation_gain_ft,
@@ -100,21 +107,86 @@ export async function downloadTrailPack(
     elevationProfile: Array.isArray(remote?.elevation_profile)
       ? remote.elevation_profile
       : [],
-    packSizeMb: Number(remote?.offline_pack_mb ?? 4.2),
+    packSizeMb: nativeRes.sizeMb || Number(remote?.offline_pack_mb ?? 4.2),
     downloadedAt: Date.now(),
-    nativePackId,
+    nativePackId: nativeRes.packId,
     source: remote ? "supabase" : "local",
   };
 
   await savePackRecord({
     trailId: trail.id,
-    nativePackId,
+    nativePackId: pack.nativePackId,
     sizeMb: pack.packSizeMb,
     downloadedAt: pack.downloadedAt,
     metadataJson: JSON.stringify(pack),
   });
 
-  return pack;
+  return { pack };
+}
+
+export async function downloadParkPack(
+  parkId: string,
+  parkName: string,
+  parkTrails: Trail[],
+  onProgress?: (percent: number) => void,
+): Promise<{ pack?: OfflineTrailPack; error?: string }> {
+  const allPts = parkTrails.flatMap((t) => gpsRoute(t));
+  if (!allPts.length) return { error: "No trails found for this park." };
+  const bounds = boundsForPoints(allPts, 0.02);
+  const key = `park:${parkId}`;
+  const nativeRes = await downloadNativeTilePack(
+    key,
+    `${parkName} (All Trails)`,
+    bounds,
+    14,
+    onProgress,
+  );
+  if (nativeRes.error) return { error: nativeRes.error };
+
+  const pack: OfflineTrailPack = {
+    trailId: key,
+    kind: "park",
+    name: `${parkName} · Whole Park`,
+    distanceMi: parkTrails.reduce((acc, t) => acc + t.distance_mi, 0),
+    elevationGainFt: 0,
+    summitElevationFt: null,
+    elevationProfile: [],
+    packSizeMb: nativeRes.sizeMb || 18.5,
+    downloadedAt: Date.now(),
+    nativePackId: nativeRes.packId,
+    source: "local",
+  };
+
+  await savePackRecord({
+    trailId: key,
+    nativePackId: pack.nativePackId,
+    sizeMb: pack.packSizeMb,
+    downloadedAt: pack.downloadedAt,
+    metadataJson: JSON.stringify(pack),
+  });
+
+  return { pack };
+}
+
+export async function listOfflinePacks(): Promise<OfflineTrailPack[]> {
+  const records = await listAllPackRecords();
+  return records
+    .map((r) => {
+      try {
+        return JSON.parse(r.metadataJson) as OfflineTrailPack;
+      } catch {
+        return null;
+      }
+    })
+    .filter((x): x is OfflineTrailPack => Boolean(x));
+}
+
+export async function deleteOfflinePack(packIdKey: string): Promise<void> {
+  const rec = await loadPackRecord(packIdKey);
+  if (rec?.nativePackId) {
+    await deleteNativeTilePack(rec.nativePackId);
+  }
+  await deletePackRecord(packIdKey);
 }
 
 export async function getOfflineTrailPack(
@@ -134,9 +206,6 @@ function toWktLineString(track: Point[]): string | null {
   return `SRID=4326;LINESTRING(${coords})`;
 }
 
-/**
- * Syncs a completed hike to Supabase and runs PostGIS verification.
- */
 export async function syncAndVerifyHike(
   hike: QueuedHike,
 ): Promise<HikeVerificationResult> {
