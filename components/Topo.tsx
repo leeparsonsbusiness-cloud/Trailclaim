@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { View, Text, StyleSheet } from "react-native";
 import Svg, { Polyline, Polygon, Circle } from "react-native-svg";
 import {
@@ -33,6 +33,13 @@ function boundsFor(points: Point[]): LngLatBounds {
   const padLng = Math.max(0.0025, (east - west) * 0.18);
   const padLat = Math.max(0.0025, (north - south) * 0.18);
   return [west - padLng, south - padLat, east + padLng, north + padLat];
+}
+
+function userBounds([lng, lat]: Point): LngLatBounds {
+  const cosLat = Math.max(0.25, Math.cos((lat * Math.PI) / 180));
+  const dLat = 0.0065;
+  const dLng = dLat / cosLat;
+  return [lng - dLng, lat - dLat, lng + dLng, lat + dLat];
 }
 
 export function Topo({
@@ -72,6 +79,11 @@ export function Topo({
   bottomInset?: number;
 }) {
   const cameraRef = useRef<CameraRef>(null);
+  const [mapReady, setMapReady] = useState(false);
+  const [hasLayout, setHasLayout] = useState(false);
+  const lastRecenterRef = useRef(0);
+  const lastFitRef = useRef(0);
+
   const trailPts = useMemo(
     () => (trail ? gpsRoute(trail) : []),
     [trail],
@@ -85,32 +97,42 @@ export function Topo({
   const initialBounds = useMemo(() => {
     if (trailPts.length) return boundsFor(trailPts);
     if (track.length > 1) return boundsFor(track);
+    if (userCoord) return userBounds(userCoord);
     if (focusPts.length) return boundsFor(focusPts);
     return [-118.25, 34.12, -117.7, 34.42] as LngLatBounds;
-  }, [trailPts, track, focusPts]);
+  }, [trailPts, track, userCoord, focusPts]);
 
-  // Smoothly fly to user's live GPS blue dot when My Location button is tapped
+  // Smoothly center the user's live GPS blue dot dead-center in the VISIBLE map area above the sheet
   useEffect(() => {
-    if (recenterNonce > 0 && userCoord) {
-      cameraRef.current?.easeTo({
-        center: userCoord,
-        zoom: 14.2,
-        duration: 500,
+    if (!mapReady || !hasLayout || !userCoord) return;
+    if (recenterNonce <= lastRecenterRef.current) return;
+    const targetNonce = recenterNonce;
+    const timer = setTimeout(() => {
+      lastRecenterRef.current = targetNonce;
+      cameraRef.current?.fitBounds(userBounds(userCoord), {
+        padding: { top: 82, right: 24, bottom: bottomInset, left: 24 },
+        duration: 480,
       });
-    }
-  }, [recenterNonce, userCoord]);
+    }, 60);
+    return () => clearTimeout(timer);
+  }, [mapReady, hasLayout, recenterNonce, userCoord, bottomInset]);
 
   // Smoothly frame selected trail (or focused park trails) whenever fitNonce increments
   useEffect(() => {
-    if (fitNonce <= 0) return;
+    if (!mapReady || !hasLayout) return;
+    if (fitNonce <= lastFitRef.current) return;
     const target = trailPts.length ? trailPts : focusPts;
-    if (target.length) {
+    if (!target.length) return;
+    const targetNonce = fitNonce;
+    const timer = setTimeout(() => {
+      lastFitRef.current = targetNonce;
       cameraRef.current?.fitBounds(boundsFor(target), {
-        padding: { top: 96, right: 32, bottom: bottomInset, left: 32 },
-        duration: 500,
+        padding: { top: 90, right: 28, bottom: bottomInset, left: 28 },
+        duration: 480,
       });
-    }
-  }, [fitNonce, trailPts, focusPts, bottomInset]);
+    }, 60);
+    return () => clearTimeout(timer);
+  }, [mapReady, hasLayout, fitNonce, trailPts, focusPts, bottomInset]);
 
   const otherTrailsGeoJson = useMemo(() => {
     const others = (allTrails ?? []).filter((t) => t.id !== trail?.id);
@@ -218,6 +240,7 @@ export function Topo({
 
   return (
     <View
+      onLayout={() => setHasLayout(true)}
       style={[
         StyleSheet.absoluteFill,
         { backgroundColor: "#dce2d5", overflow: "hidden", zIndex: 0 },
@@ -234,19 +257,17 @@ export function Topo({
         logo={false}
         attribution={false}
         compass={full}
+        onDidFinishLoadingMap={() => setMapReady(true)}
+        onDidFinishLoadingStyle={() => setMapReady(true)}
       >
         <Camera
           ref={cameraRef}
-          initialViewState={
-            userCoord && !trail
-              ? { center: userCoord, zoom: 12.5 }
-              : {
-                  bounds: initialBounds,
-                  padding: full
-                    ? { top: 96, right: 32, bottom: bottomInset, left: 32 }
-                    : { top: 24, right: 24, bottom: 24, left: 24 },
-                }
-          }
+          initialViewState={{
+            bounds: initialBounds,
+            padding: full
+              ? { top: 84, right: 24, bottom: bottomInset, left: 24 }
+              : { top: 24, right: 24, bottom: 24, left: 24 },
+          }}
           maxZoom={16}
         />
 
@@ -382,7 +403,7 @@ export function Topo({
           </GeoJSONSource>
         )}
 
-        {showUserLocation && <NativeUserLocation />}
+        {showUserLocation && <NativeUserLocation mode="heading" />}
       </Map>
 
       <Text

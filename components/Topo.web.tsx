@@ -259,12 +259,27 @@ export function Topo({
     }
   }, [trail, allTrails, claimedIds, fraction, track, native, userCoord, onSelectTrail]);
 
-  // Recenter on user GPS
+  // Recenter on user GPS dead-center in the visible area above the bottom sheet
   useEffect(() => {
     const map = mapRef.current;
-    if (!map || recenterNonce <= 0 || !userCoord) return;
-    map.setView(toLatLng(userCoord), 14, { animate: true });
-  }, [recenterNonce, userCoord]);
+    if (!map || recenterNonce <= 0 || !userCoord || typeof window === "undefined") return;
+    const L = require("leaflet") as typeof import("leaflet");
+    const [lng, lat] = userCoord;
+    const dLat = 0.0065;
+    const dLng = dLat / Math.max(0.25, Math.cos((lat * Math.PI) / 180));
+    map.fitBounds(
+      L.latLngBounds([
+        [lat - dLat, lng - dLng],
+        [lat + dLat, lng + dLng],
+      ]),
+      {
+        paddingTopLeft: [24, 82],
+        paddingBottomRight: [24, Math.min(360, bottomInset)],
+        maxZoom: 15,
+        animate: true,
+      },
+    );
+  }, [recenterNonce, userCoord, bottomInset]);
 
   // Fit bounds when selected trail or focused park changes
   useEffect(() => {

@@ -236,9 +236,10 @@ export function TrailheadKioskScreen({
 
   // Grab real user GPS once on open so map centers on user & trails sort by nearest
   const locateMe = useCallback(async (fly = false) => {
-    const applyCoord = (coord: Point) => {
+    let firstFix: Point | null = null;
+    const applyCoord = (coord: Point, forceRecenter = false) => {
       setUserCoord(coord);
-      if (fly || !autoCenteredRef.current) {
+      if (fly || forceRecenter || !autoCenteredRef.current) {
         autoCenteredRef.current = true;
         setRecenterNonce((n) => n + 1);
       }
@@ -257,11 +258,16 @@ export function TrailheadKioskScreen({
       const perm = await Location.requestForegroundPermissionsAsync();
       if (!perm.granted) return;
       const last = await Location.getLastKnownPositionAsync();
-      if (last) applyCoord([last.coords.longitude, last.coords.latitude]);
+      if (last) {
+        firstFix = [last.coords.longitude, last.coords.latitude];
+        applyCoord(firstFix);
+      }
       const fresh = await Location.getCurrentPositionAsync({
         accuracy: Location.Accuracy.Balanced,
       });
-      applyCoord([fresh.coords.longitude, fresh.coords.latitude]);
+      const freshPt: Point = [fresh.coords.longitude, fresh.coords.latitude];
+      const drifted = firstFix ? distance(firstFix, freshPt) > 0.05 : true;
+      applyCoord(freshPt, drifted);
     } catch {
       // Location optional for browsing
     }
@@ -542,7 +548,7 @@ export function TrailheadKioskScreen({
     snap === "peek"
       ? 148
       : snap === "mid"
-        ? Math.min(410, Math.round(winHeight * 0.47))
+        ? Math.min(365, Math.round(winHeight * 0.43))
         : Math.round(winHeight * 0.82);
 
   const cycleSnap = () =>
@@ -685,7 +691,11 @@ export function TrailheadKioskScreen({
             <Pressable
               accessibilityRole="button"
               accessibilityLabel="Center on my location"
-              onPress={() => void locateMe(true)}
+              onPress={() => {
+                if (snap === "expanded") setSnap("mid");
+                if (userCoord) setRecenterNonce((n) => n + 1);
+                void locateMe(true);
+              }}
               style={{
                 backgroundColor: "#f5f0e6f2",
                 width: 42,
