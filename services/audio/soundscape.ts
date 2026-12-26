@@ -11,10 +11,14 @@ const SFX_SOURCES: Record<SfxKind, number> = {
   message: require("../../assets/audio/sfx-message.m4a"),
 };
 
+const CAMPFIRE_CRACKLE_SOURCE: number = require("../../assets/audio/campfire-crackle.m4a");
+
 let audioEnabled = true;
 let modeConfigured = false;
 let ambientPlayer: AudioPlayer | null = null;
 let currentAmbientBiomeId: string | null = null;
+let campfirePlayer: AudioPlayer | null = null;
+let campfireActive = false;
 
 async function ensureAudioMode() {
   if (modeConfigured) return;
@@ -32,15 +36,24 @@ async function ensureAudioMode() {
 
 export function setSoundscapeEnabled(enabled: boolean) {
   audioEnabled = enabled;
-  if (!enabled && ambientPlayer) {
+  if (!enabled) {
     try {
-      ambientPlayer.pause();
+      ambientPlayer?.pause();
     } catch {
       // ignore
     }
-  } else if (enabled && ambientPlayer) {
     try {
-      ambientPlayer.play();
+      campfirePlayer?.pause();
+    } catch {
+      // ignore
+    }
+  } else {
+    try {
+      if (campfireActive && campfirePlayer) {
+        campfirePlayer.play();
+      } else if (ambientPlayer) {
+        ambientPlayer.play();
+      }
     } catch {
       // ignore
     }
@@ -87,6 +100,55 @@ export async function syncBiomeAmbient(biome: Biome, active: boolean) {
     player.play();
     ambientPlayer = player;
     currentAmbientBiomeId = biome.id;
+  } catch {
+    // Graceful silent fallback
+  }
+}
+
+/**
+ * Low, cozy wood-crackle ambient loop while on the Campfire screen.
+ * Automatically pauses cleanly when leaving Campfire or when audio is disabled.
+ */
+export async function syncCampfireCrackle(active: boolean) {
+  campfireActive = active;
+  if (!active || !audioEnabled) {
+    if (campfirePlayer) {
+      try {
+        campfirePlayer.pause();
+      } catch {
+        // ignore
+      }
+    }
+    return;
+  }
+
+  await ensureAudioMode();
+
+  // Gently pause biome wind while sitting right next to the campfire
+  if (ambientPlayer) {
+    try {
+      ambientPlayer.pause();
+    } catch {
+      // ignore
+    }
+  }
+
+  if (campfirePlayer) {
+    try {
+      campfirePlayer.volume = 0.14;
+      campfirePlayer.play();
+    } catch {
+      // ignore
+    }
+    return;
+  }
+
+  try {
+    const player = createAudioPlayer(CAMPFIRE_CRACKLE_SOURCE);
+    player.loop = true;
+    player.volume = 0.14;
+    player.play();
+    campfirePlayer = player;
   } catch {
     // Graceful silent fallback
   }

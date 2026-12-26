@@ -1169,10 +1169,12 @@ export function RocksScreen(p: Props) {
           </>
         ))}
 
-      {/* TAB 2: ALL 6 REAL PARKS FIELD GUIDE WITH COLLECTED BADGES & 1-TAP SCAN */}
+      {/* TAB 2: ALL REAL PARKS FIELD GUIDE WITH COLLECTED BADGES & 1-TAP SCAN */}
       {tab === 2 && (
         <>
-          <Text style={s.kicker}>6-PARK GEOLOGY ATLAS</Text>
+          <Text style={s.kicker}>
+            {parkGeologyCatalogs.length}-PARK GEOLOGY ATLAS
+          </Text>
           <Text style={s.title}>Regional Field Guide</Text>
           <Text style={s.small}>
             Real rocks and minerals found across Trailclaim's California and

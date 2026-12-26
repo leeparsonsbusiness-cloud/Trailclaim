@@ -23,10 +23,14 @@ import { Point, gpsRoute, route, segment } from "../data/hikes";
 import { shortParkName } from "./Field";
 import type { ParkCluster, Trail } from "../types/schema";
 import {
-  USGS_SATELLITE_STYLE,
-  USGS_TOPO_STYLE,
+  getMapAttribution,
+  getMapStyle,
   type MapLayerKind,
 } from "../services/offline/mapStyle";
+
+const EASY_COLOR = "#2e6f40";
+const MOD_COLOR = "#1A3326";
+const HARD_COLOR = "#C85A2B";
 
 function boundsFor(points: Point[]): LngLatBounds {
   let west = Infinity,
@@ -172,7 +176,7 @@ export function Topo({
     if (!mapReady || !hasLayout || !flyTarget) return;
     if (flyTarget.nonce <= lastFlyRef.current) return;
     lastFlyRef.current = flyTarget.nonce;
-    const dLat = flyTarget.zoom <= 10 ? 0.16 : 0.05;
+    const dLat = flyTarget.zoom <= 8 ? 2.4 : flyTarget.zoom <= 10 ? 0.16 : 0.05;
     const dLng = dLat / Math.max(0.25, Math.cos((flyTarget.lat * Math.PI) / 180));
     cameraRef.current?.fitBounds(
       [
@@ -195,7 +199,7 @@ export function Topo({
   }, []);
 
   const showClusters = Boolean(
-    parkClusters?.length && !trail && zoomLevel < 9.6 && !territoryTracks,
+    parkClusters?.length && !trail && zoomLevel < 9.5 && !territoryTracks,
   );
 
   const clustersGeoJson = useMemo(
@@ -206,7 +210,7 @@ export function Topo({
         id: p.park_id,
         properties: {
           park_id: p.park_id,
-          label: `${shortParkName(p.name)} · ${p.trail_count}`,
+          label: `${shortParkName(p.name)}\n${p.trail_count} trails`,
           count: String(p.trail_count),
         },
         geometry: {
@@ -217,6 +221,32 @@ export function Topo({
     }),
     [parkClusters],
   );
+
+  // Real clickable trail network paths while browsing a park (AllTrails-grade clarity!)
+  const networkLinesGeoJson = useMemo(() => {
+    if (showClusters || territoryTracks || !allTrails?.length) {
+      return { type: "FeatureCollection" as const, features: [] };
+    }
+    return {
+      type: "FeatureCollection" as const,
+      features: allTrails
+        .filter((t) => t.id !== trail?.id && (t.route_coords?.length ?? 0) >= 2)
+        .slice(0, 45)
+        .map((t) => ({
+          type: "Feature" as const,
+          id: t.id,
+          properties: {
+            id: t.id,
+            claimed: claimedIds.includes(t.id) ? 1 : 0,
+            diff: t.difficulty ?? "moderate",
+          },
+          geometry: {
+            type: "LineString" as const,
+            coordinates: t.route_coords!,
+          },
+        })),
+    };
+  }, [showClusters, territoryTracks, allTrails, trail?.id, claimedIds]);
 
   const trailheadPinsGeoJson = useMemo(() => {
     if (showClusters || territoryTracks) {
@@ -238,6 +268,7 @@ export function Topo({
             selected: t.id === trail?.id ? 1 : 0,
             claimed: claimedIds.includes(t.id) ? 1 : 0,
             sig: t.is_signature_10 ? 1 : 0,
+            diff: t.difficulty ?? "moderate",
           },
           geometry: { type: "Point" as const, coordinates: pt },
         };
@@ -302,25 +333,41 @@ export function Topo({
     [paintedPts],
   );
 
-  const summitPinGeoJson = useMemo(() => {
+  const startEndGeoJson = useMemo(() => {
+    const start = trailPts[0];
     const end = trailPts[trailPts.length - 1];
-    return {
-      type: "FeatureCollection" as const,
-      features: end
-        ? [
-            {
-              type: "Feature" as const,
-              properties: { summit: trail?.is_summit ? 1 : 0 },
-              geometry: { type: "Point" as const, coordinates: end },
-            },
-          ]
-        : [],
-    };
+    const features: Array<{
+      type: "Feature";
+      properties: { kind: string; summit: number };
+      geometry: { type: "Point"; coordinates: Point };
+    }> = [];
+    if (start) {
+      features.push({
+        type: "Feature",
+        properties: { kind: "start", summit: 0 },
+        geometry: { type: "Point", coordinates: start },
+      });
+    }
+    if (end && trailPts.length > 1) {
+      features.push({
+        type: "Feature",
+        properties: { kind: "end", summit: trail?.is_summit ? 1 : 0 },
+        geometry: { type: "Point", coordinates: end },
+      });
+    }
+    return { type: "FeatureCollection" as const, features };
   }, [trailPts, trail?.is_summit]);
 
   const hasGold = paintedPts.length > 1;
-  const activeStyle = layer === "satellite" ? USGS_SATELLITE_STYLE : USGS_TOPO_STYLE;
+  const activeStyle = getMapStyle(layer);
   const isSelectedClaimed = Boolean(trail && claimedIds.includes(trail.id));
+  const selectedCoreColor = isSelectedClaimed
+    ? gold
+    : trail?.difficulty === "hard"
+      ? HARD_COLOR
+      : trail?.difficulty === "easy"
+        ? EASY_COLOR
+        : sienna;
 
   function handleRegionDidChange(e: { nativeEvent: ViewStateChangeEvent }) {
     const { bounds, zoom } = e.nativeEvent;
@@ -375,8 +422,8 @@ export function Topo({
               layout={{ "line-cap": "round", "line-join": "round" }}
               paint={{
                 "line-color": gold,
-                "line-width": 10,
-                "line-opacity": 0.35,
+                "line-width": 11,
+                "line-opacity": 0.36,
               }}
             />
             <Layer
@@ -385,14 +432,56 @@ export function Topo({
               layout={{ "line-cap": "round", "line-join": "round" }}
               paint={{
                 "line-color": gold,
-                "line-width": 4,
+                "line-width": 4.2,
                 "line-opacity": 1,
               }}
             />
           </GeoJSONSource>
         )}
 
-        {/* Zoomed-out Park Cluster Bubbles with Count Labels */}
+        {/* Real Clickable Trail Network Lines Across the Active Park */}
+        {networkLinesGeoJson.features.length > 0 && (
+          <GeoJSONSource
+            id="trail-network"
+            data={networkLinesGeoJson}
+            onPress={(e) => {
+              const id = e.nativeEvent.features?.[0]?.properties?.id;
+              if (typeof id === "string") onSelectTrail?.(id);
+            }}
+          >
+            <Layer
+              id="trail-network-casing"
+              type="line"
+              layout={{ "line-cap": "round", "line-join": "round" }}
+              paint={{
+                "line-color": cream,
+                "line-width": 4.6,
+                "line-opacity": layer === "hybrid" ? 0.65 : 0.78,
+              }}
+            />
+            <Layer
+              id="trail-network-core"
+              type="line"
+              layout={{ "line-cap": "round", "line-join": "round" }}
+              paint={{
+                "line-color": [
+                  "case",
+                  ["==", ["get", "claimed"], 1],
+                  gold,
+                  ["==", ["get", "diff"], "easy"],
+                  EASY_COLOR,
+                  ["==", ["get", "diff"], "hard"],
+                  HARD_COLOR,
+                  MOD_COLOR,
+                ],
+                "line-width": 2.4,
+                "line-opacity": trail ? 0.45 : 0.86,
+              }}
+            />
+          </GeoJSONSource>
+        )}
+
+        {/* Zoomed-out Labeled Park Cluster Bubbles */}
         {showClusters && clustersGeoJson.features.length > 0 && (
           <GeoJSONSource
             id="park-clusters"
@@ -404,41 +493,76 @@ export function Topo({
             }}
           >
             <Layer
-              id="park-cluster-circles"
+              id="park-cluster-halo"
               type="circle"
               paint={{
-                "circle-radius": 22,
-                "circle-color": pine,
-                "circle-stroke-color": gold,
-                "circle-stroke-width": 2.5,
+                "circle-radius": 27,
+                "circle-color": gold,
+                "circle-opacity": 0.22,
               }}
             />
             <Layer
-              id="park-cluster-labels"
+              id="park-cluster-circles"
+              type="circle"
+              paint={{
+                "circle-radius": 21,
+                "circle-color": pine,
+                "circle-stroke-color": gold,
+                "circle-stroke-width": 2.4,
+              }}
+            />
+            <Layer
+              id="park-cluster-count"
               type="symbol"
               layout={{
                 "text-field": ["get", "count"],
-                "text-size": 12,
+                "text-size": 12.5,
                 "text-allow-overlap": true,
               }}
               paint={{
-                "text-color": cream,
+                "text-color": gold,
+              }}
+            />
+            <Layer
+              id="park-cluster-names"
+              type="symbol"
+              layout={{
+                "text-field": ["get", "label"],
+                "text-size": 10.5,
+                "text-offset": [0, 2.45],
+                "text-anchor": "top",
+                "text-allow-overlap": false,
+              }}
+              paint={{
+                "text-color": pine,
+                "text-halo-color": cream,
+                "text-halo-width": 2.2,
               }}
             />
           </GeoJSONSource>
         )}
 
-        {/* Selected Trail Route */}
+        {/* Selected Trail Route — High-Contrast Crisp Casing + Solid Brand Core */}
         {trailPts.length >= 2 && (
           <GeoJSONSource id="trail-base" data={baseGeoJson}>
+            <Layer
+              id="trail-base-shadow"
+              type="line"
+              layout={{ "line-cap": "round", "line-join": "round" }}
+              paint={{
+                "line-color": "#091811",
+                "line-width": 10,
+                "line-opacity": 0.22,
+              }}
+            />
             <Layer
               id="trail-base-casing"
               type="line"
               layout={{ "line-cap": "round", "line-join": "round" }}
               paint={{
                 "line-color": cream,
-                "line-width": 6,
-                "line-opacity": 0.78,
+                "line-width": 7.4,
+                "line-opacity": 0.95,
               }}
             />
             <Layer
@@ -446,10 +570,9 @@ export function Topo({
               type="line"
               layout={{ "line-cap": "round", "line-join": "round" }}
               paint={{
-                "line-color": isSelectedClaimed ? gold : pine,
-                "line-width": 3.6,
-                "line-dasharray": isSelectedClaimed ? [1, 0] : [2, 2],
-                "line-opacity": 0.94,
+                "line-color": selectedCoreColor,
+                "line-width": 4.4,
+                "line-opacity": 1,
               }}
             />
           </GeoJSONSource>
@@ -464,8 +587,8 @@ export function Topo({
               layout={{ "line-cap": "round", "line-join": "round" }}
               paint={{
                 "line-color": gold,
-                "line-width": 11,
-                "line-opacity": 0.36,
+                "line-width": 12,
+                "line-opacity": 0.42,
               }}
             />
             <Layer
@@ -474,14 +597,14 @@ export function Topo({
               layout={{ "line-cap": "round", "line-join": "round" }}
               paint={{
                 "line-color": gold,
-                "line-width": 4.5,
+                "line-width": 4.8,
                 "line-opacity": 1,
               }}
             />
           </GeoJSONSource>
         )}
 
-        {/* Clickable Trailhead Pins (clean minimal dots, zero spaghetti) */}
+        {/* Difficulty-Coded & Crown-Badged Clickable Trailhead Pins */}
         {trailheadPinsGeoJson.features.length > 0 && (
           <GeoJSONSource
             id="trailhead-pins"
@@ -498,41 +621,75 @@ export function Topo({
                 "circle-radius": [
                   "case",
                   ["==", ["get", "selected"], 1],
-                  9,
+                  0,
                   ["==", ["get", "sig"], 1],
-                  7.2,
+                  7.4,
                   5.8,
                 ],
                 "circle-color": [
                   "case",
-                  ["==", ["get", "selected"], 1],
-                  sienna,
                   ["==", ["get", "claimed"], 1],
                   gold,
-                  pine,
+                  ["==", ["get", "diff"], "easy"],
+                  EASY_COLOR,
+                  ["==", ["get", "diff"], "hard"],
+                  HARD_COLOR,
+                  MOD_COLOR,
                 ],
-                "circle-stroke-color": cream,
-                "circle-stroke-width": 2.4,
+                "circle-stroke-color": [
+                  "case",
+                  ["==", ["get", "sig"], 1],
+                  gold,
+                  cream,
+                ],
+                "circle-stroke-width": [
+                  "case",
+                  ["==", ["get", "sig"], 1],
+                  2.4,
+                  2,
+                ],
               }}
             />
           </GeoJSONSource>
         )}
 
-        {summitPinGeoJson.features.length > 0 && (
-          <GeoJSONSource id="summit-pin" data={summitPinGeoJson}>
+        {/* Crisp Trailhead Start & Summit Beacon Pins on Selected Route */}
+        {startEndGeoJson.features.length > 0 && (
+          <GeoJSONSource id="start-end-pins" data={startEndGeoJson}>
             <Layer
-              id="summit-pin-dot"
+              id="start-end-halo"
               type="circle"
               paint={{
-                "circle-radius": 6.5,
+                "circle-radius": 14,
                 "circle-color": [
                   "case",
+                  ["==", ["get", "kind"], "start"],
+                  sienna,
+                  gold,
+                ],
+                "circle-opacity": 0.24,
+              }}
+            />
+            <Layer
+              id="start-end-dot"
+              type="circle"
+              paint={{
+                "circle-radius": [
+                  "case",
+                  ["==", ["get", "kind"], "start"],
+                  8,
+                  7,
+                ],
+                "circle-color": [
+                  "case",
+                  ["==", ["get", "kind"], "start"],
+                  sienna,
                   ["==", ["get", "summit"], 1],
                   gold,
                   pine,
                 ],
                 "circle-stroke-color": cream,
-                "circle-stroke-width": 2,
+                "circle-stroke-width": 2.6,
               }}
             />
           </GeoJSONSource>
@@ -549,13 +706,15 @@ export function Topo({
           fontFamily: mono,
           fontSize: 8.5,
           color: pine,
-          backgroundColor: "#f5f0e6cc",
-          paddingHorizontal: 6,
-          paddingVertical: 2,
-          borderRadius: 6,
+          backgroundColor: "#f5f0e6d9",
+          paddingHorizontal: 7,
+          paddingVertical: 2.5,
+          borderRadius: 7,
+          borderWidth: 1,
+          borderColor: "#1a332618",
         }}
       >
-        USGS {layer === "satellite" ? "Imagery" : "Topo"} · © OSM · USFS
+        {getMapAttribution(layer)}
       </Text>
     </View>
   );

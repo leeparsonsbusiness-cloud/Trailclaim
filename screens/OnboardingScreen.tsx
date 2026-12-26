@@ -157,7 +157,7 @@ export function AuthOnboardingGate() {
               {[
                 {
                   Icon: Compass,
-                  text: "675 surveyed trails with offline USGS topo maps",
+                  text: "1,100+ surveyed CA & Ohio trails with offline topo maps",
                 },
                 {
                   Icon: Gem,

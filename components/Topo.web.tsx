@@ -14,12 +14,22 @@ import { Point, gpsRoute, route, segment } from "../data/hikes";
 import { shortParkName } from "./Field";
 import type { ParkCluster, Trail } from "../types/schema";
 import {
-  USGS_SATELLITE_TILES,
-  USGS_TOPO_TILES,
+  getMapAttribution,
+  getMapOverlayTileUrl,
+  getMapTileUrl,
   type MapLayerKind,
 } from "../services/offline/mapStyle";
 
 const LEAFLET_CSS_ID = "trailclaim-leaflet-css";
+const EASY_COLOR = "#2e6f40";
+const MOD_COLOR = "#1A3326";
+const HARD_COLOR = "#C85A2B";
+
+function trailDiffColor(diff?: string | null): string {
+  if (diff === "easy") return EASY_COLOR;
+  if (diff === "hard") return HARD_COLOR;
+  return MOD_COLOR;
+}
 
 function ensureLeafletCss() {
   if (typeof document === "undefined") return;
@@ -45,7 +55,7 @@ function ensureLeafletCss() {
       font-size: 11px;
       font-weight: 700;
       white-space: nowrap;
-      box-shadow: 0 4px 14px rgba(10, 24, 18, 0.35);
+      box-shadow: 0 5px 16px rgba(10, 24, 18, 0.36);
       cursor: pointer;
       transform: translate(-50%, -50%);
     }
@@ -56,6 +66,19 @@ function ensureLeafletCss() {
       padding: 1px 6px;
       font-size: 10px;
       font-weight: 800;
+    }
+    .leaflet-tooltip {
+      background: rgba(26, 51, 38, 0.94);
+      color: #F5F0E6;
+      border: 1px solid rgba(212, 160, 36, 0.55);
+      border-radius: 10px;
+      padding: 4px 9px;
+      font-size: 11px;
+      font-weight: 600;
+      box-shadow: 0 4px 12px rgba(0, 0, 0, 0.25);
+    }
+    .leaflet-tooltip-top:before {
+      border-top-color: rgba(26, 51, 38, 0.94);
     }
   `;
   document.head.appendChild(style);
@@ -133,6 +156,7 @@ export function Topo({
   const hostRef = useRef<HTMLDivElement>(null);
   const mapRef = useRef<LeafletMap | null>(null);
   const tileRef = useRef<TileLayer | null>(null);
+  const overlayTileRef = useRef<TileLayer | null>(null);
   const overlaysRef = useRef<LayerGroup | null>(null);
   const onRegionRef = useRef(onRegionChange);
   onRegionRef.current = onRegionChange;
@@ -153,10 +177,16 @@ export function Topo({
         doubleClickZoom: interactive,
         touchZoom: interactive,
       });
-      tileRef.current = L.tileLayer(
-        layer === "satellite" ? USGS_SATELLITE_TILES : USGS_TOPO_TILES,
-        { maxZoom: 16 },
-      ).addTo(map);
+      tileRef.current = L.tileLayer(getMapTileUrl(layer), {
+        maxZoom: layer === "topo" ? 16 : 17,
+      }).addTo(map);
+      const initialOverlay = getMapOverlayTileUrl(layer);
+      if (initialOverlay) {
+        overlayTileRef.current = L.tileLayer(initialOverlay, {
+          maxZoom: 17,
+          opacity: 0.92,
+        }).addTo(map);
+      }
       overlaysRef.current = L.layerGroup().addTo(map);
       mapRef.current = map;
 
@@ -215,20 +245,29 @@ export function Topo({
     };
   }, [interactive]);
 
-  // Swap basemap tiles cleanly when layer switches
+  // Swap basemap tiles (and optional hybrid labels overlay) cleanly when layer switches
   useEffect(() => {
     const map = mapRef.current;
     if (!map || typeof window === "undefined") return;
     const L = require("leaflet") as typeof import("leaflet");
     tileRef.current?.remove();
-    tileRef.current = L.tileLayer(
-      layer === "satellite" ? USGS_SATELLITE_TILES : USGS_TOPO_TILES,
-      { maxZoom: 16 },
-    ).addTo(map);
+    overlayTileRef.current?.remove();
+    overlayTileRef.current = null;
+    tileRef.current = L.tileLayer(getMapTileUrl(layer), {
+      maxZoom: layer === "topo" ? 16 : 17,
+    }).addTo(map);
     tileRef.current.bringToBack();
+    const overlayUrl = getMapOverlayTileUrl(layer);
+    if (overlayUrl) {
+      overlayTileRef.current = L.tileLayer(overlayUrl, {
+        maxZoom: 17,
+        opacity: 0.92,
+      }).addTo(map);
+      overlayTileRef.current.bringToFront();
+    }
   }, [layer]);
 
-  // Redraw clickable pins, labeled park cluster pills, territory gold webs, and active route
+  // Redraw clickable trail network lines, difficulty-coded pins, park clusters, and active route
   useEffect(() => {
     const map = mapRef.current;
     const group = overlaysRef.current;
@@ -240,8 +279,8 @@ export function Topo({
       for (const item of territoryTracks) {
         if (item.coords.length < 2) continue;
         const latLngs = item.coords.map(toLatLng);
-        L.polyline(latLngs, { color: gold, weight: 9, opacity: 0.34 }).addTo(group);
-        L.polyline(latLngs, { color: gold, weight: 4, opacity: 1 }).addTo(group);
+        L.polyline(latLngs, { color: gold, weight: 10, opacity: 0.36 }).addTo(group);
+        L.polyline(latLngs, { color: gold, weight: 4.2, opacity: 1 }).addTo(group);
       }
     }
 
@@ -263,6 +302,29 @@ export function Topo({
       }
     } else if (!territoryTracks) {
       const list = allTrails ?? (trail ? [trail] : []);
+      // Draw real trail network lines first so pins sit cleanly above them
+      for (const t of list.slice(0, 45)) {
+        if (t.id === trail?.id || (t.route_coords?.length ?? 0) < 2) continue;
+        const isClaimed = claimedIds.includes(t.id);
+        const latLngs = t.route_coords!.map(toLatLng);
+        const coreColor = isClaimed ? gold : trailDiffColor(t.difficulty);
+        L.polyline(latLngs, {
+          color: cream,
+          weight: 4.6,
+          opacity: trail ? 0.35 : 0.78,
+        }).addTo(group);
+        const netLine = L.polyline(latLngs, {
+          color: coreColor,
+          weight: 2.5,
+          opacity: trail ? 0.42 : 0.88,
+        }).bindTooltip(`${t.name} · ${t.distance_mi.toFixed(1)} mi`, {
+          sticky: true,
+        });
+        if (onSelectTrail) netLine.on("click", () => onSelectTrail(t.id));
+        netLine.addTo(group);
+      }
+
+      // Draw crisp difficulty-coded & Crown-badged trailhead markers
       for (const t of list) {
         if (t.id === trail?.id) continue;
         const pt: Point =
@@ -272,10 +334,10 @@ export function Topo({
         if (!pt) continue;
         const isClaimed = claimedIds.includes(t.id);
         const pin = L.circleMarker(toLatLng(pt), {
-          radius: t.is_signature_10 ? 7 : 5.5,
-          color: cream,
-          weight: 2.2,
-          fillColor: isClaimed ? gold : pine,
+          radius: t.is_signature_10 ? 7.2 : 5.6,
+          color: t.is_signature_10 ? gold : cream,
+          weight: t.is_signature_10 ? 2.4 : 2,
+          fillColor: isClaimed ? gold : trailDiffColor(t.difficulty),
           fillOpacity: 0.96,
         }).bindTooltip(`${t.name} (${t.distance_mi.toFixed(1)} mi)`, {
           direction: "top",
@@ -290,37 +352,59 @@ export function Topo({
       const pts = gpsRoute(trail);
       const latLngs = pts.map(toLatLng);
       const isClaimed = claimedIds.includes(trail.id);
+      const selectedColor = isClaimed
+        ? gold
+        : trail.difficulty === "easy"
+          ? EASY_COLOR
+          : sienna;
 
-      L.polyline(latLngs, { color: cream, weight: 6, opacity: 0.78 }).addTo(group);
+      L.polyline(latLngs, { color: "#091811", weight: 10, opacity: 0.22 }).addTo(
+        group,
+      );
+      L.polyline(latLngs, { color: cream, weight: 7.4, opacity: 0.95 }).addTo(
+        group,
+      );
       L.polyline(latLngs, {
-        color: isClaimed ? gold : pine,
-        weight: 3.6,
-        dashArray: isClaimed ? undefined : "6 6",
-        opacity: 0.94,
+        color: selectedColor,
+        weight: 4.4,
+        opacity: 1,
       }).addTo(group);
 
       if (latLngs.length) {
         L.circleMarker(latLngs[0], {
+          radius: 14,
+          stroke: false,
+          fillColor: sienna,
+          fillOpacity: 0.24,
+        }).addTo(group);
+        L.circleMarker(latLngs[0], {
           radius: 8,
           color: cream,
-          weight: 2.5,
+          weight: 2.6,
           fillColor: sienna,
           fillOpacity: 1,
         })
-          .bindTooltip("Trailhead", { direction: "top", offset: [0, -8] })
+          .bindTooltip("Trailhead Start", { direction: "top", offset: [0, -8] })
           .addTo(group);
 
-        L.circleMarker(latLngs[latLngs.length - 1], {
-          radius: 6.5,
+        const endPt = latLngs[latLngs.length - 1];
+        L.circleMarker(endPt, {
+          radius: 13,
+          stroke: false,
+          fillColor: gold,
+          fillOpacity: 0.25,
+        }).addTo(group);
+        L.circleMarker(endPt, {
+          radius: 7,
           color: cream,
-          weight: 2,
+          weight: 2.4,
           fillColor: trail.is_summit ? gold : pine,
           fillOpacity: 1,
         })
           .bindTooltip(
             trail.is_summit
               ? `Summit (+${trail.elevation_gain_ft.toLocaleString()} ft)`
-              : "End",
+              : "Turnaround / End",
             { direction: "top", offset: [0, -8] },
           )
           .addTo(group);
@@ -335,22 +419,24 @@ export function Topo({
           : [];
     if (painted.length > 1) {
       const pLatLngs = painted.map(toLatLng);
-      L.polyline(pLatLngs, { color: gold, weight: 10, opacity: 0.34 }).addTo(group);
-      L.polyline(pLatLngs, { color: gold, weight: 4.5, opacity: 1 }).addTo(group);
+      L.polyline(pLatLngs, { color: gold, weight: 12, opacity: 0.4 }).addTo(
+        group,
+      );
+      L.polyline(pLatLngs, { color: gold, weight: 4.8, opacity: 1 }).addTo(group);
     }
 
     if (userCoord) {
       const u = toLatLng(userCoord);
       L.circleMarker(u, {
-        radius: 15,
+        radius: 16,
         stroke: false,
         fillColor: "#2973bf",
-        fillOpacity: 0.25,
+        fillOpacity: 0.24,
       }).addTo(group);
       L.circleMarker(u, {
-        radius: 6.5,
+        radius: 6.8,
         color: "#ffffff",
-        weight: 2.5,
+        weight: 2.6,
         fillColor: "#2973bf",
         fillOpacity: 1,
       }).addTo(group);
@@ -461,15 +547,16 @@ export function Topo({
           bottom: full ? Math.max(8, bottomInset + 6) : 6,
           zIndex: 450,
           pointerEvents: "none",
-          background: "rgba(245, 240, 230, 0.88)",
+          background: "rgba(245, 240, 230, 0.9)",
           color: "#1A3326",
           fontSize: 9,
-          padding: "2px 6px",
-          borderRadius: 6,
+          padding: "2.5px 7px",
+          borderRadius: 7,
+          border: "1px solid rgba(26, 51, 38, 0.12)",
           fontFamily: "monospace",
         }}
       >
-        USGS {layer === "satellite" ? "Imagery" : "Topo"} · © OSM · USFS
+        {getMapAttribution(layer)}
       </div>
     </div>
   );

@@ -22,6 +22,9 @@ import ChevronRight from "lucide-react-native/icons/chevron-right";
 import ChevronUp from "lucide-react-native/icons/chevron-up";
 import ChevronDown from "lucide-react-native/icons/chevron-down";
 import CloudSun from "lucide-react-native/icons/cloud-sun";
+import Moon from "lucide-react-native/icons/moon";
+import Sunrise from "lucide-react-native/icons/sunrise";
+import Sunset from "lucide-react-native/icons/sunset";
 import TriangleAlert from "lucide-react-native/icons/triangle-alert";
 import Download from "lucide-react-native/icons/download";
 import Check from "lucide-react-native/icons/check";
@@ -90,9 +93,14 @@ import {
   checkSunsetWarning,
   estimateHikeMinutes,
   fetchTrailWeather,
+  formatLocationClock,
   type TrailWeather,
 } from "../services/weather/openMeteo";
-import type { MapLayerKind } from "../services/offline/mapStyle";
+import {
+  MAP_LAYER_LABELS,
+  MAP_LAYER_ORDER,
+  type MapLayerKind,
+} from "../services/offline/mapStyle";
 import { playSfx } from "../services/audio/soundscape";
 
 type Mode =
@@ -446,22 +454,57 @@ export function TrailheadKioskScreen({
     if (hike.currentCoord) setUserCoord(hike.currentCoord);
   }, [hike.currentCoord]);
 
-  // Fetch real weather + AQI/UV for selected trail or active park
+  // Fetch real weather + AQI/UV:
+  // - When previewing/hiking a specific trail -> that trailhead's exact coordinates
+  // - When browsing the map/kiosk -> user's live GPS location (falling back to active park if GPS unavailable)
+  const useTrailWeather = Boolean(
+    selected &&
+      (mode === "preview" || mode === "live") &&
+      selected.head_lng != null &&
+      selected.head_lat != null,
+  );
+  const weatherSourceLabel = useTrailWeather
+    ? title(selected!)
+    : userCoord
+      ? "Your Location"
+      : shortParkName(activePark.name);
+
+  const lastWeatherKeyRef = useRef<string>("");
+
   useEffect(() => {
-    const coord: Point =
-      selected && selected.head_lng != null && selected.head_lat != null
-        ? [selected.head_lng, selected.head_lat]
+    const coord: Point = useTrailWeather
+      ? [selected!.head_lng!, selected!.head_lat!]
+      : userCoord
+        ? userCoord
         : [activePark.center_lng, activePark.center_lat];
-    const key = selected ? selected.id : `park:${activePark.park_id}`;
+    const key = useTrailWeather
+      ? `trail:${selected!.id}`
+      : userCoord
+        ? `gps:${userCoord[1].toFixed(2)},${userCoord[0].toFixed(2)}`
+        : `park:${activePark.park_id}`;
     let alive = true;
     setWeatherExpanded(false);
+    if (lastWeatherKeyRef.current && lastWeatherKeyRef.current !== key) {
+      setWeather(null);
+    }
+    lastWeatherKeyRef.current = key;
     void fetchTrailWeather(key, coord).then((w) => {
       if (alive && w) setWeather(w);
     });
     return () => {
       alive = false;
     };
-  }, [selected, activePark.park_id, activePark.center_lng, activePark.center_lat]);
+  }, [
+    useTrailWeather,
+    selected?.id,
+    selected?.head_lng,
+    selected?.head_lat,
+    userCoord?.[0],
+    userCoord?.[1],
+    activePark.park_id,
+    activePark.center_lng,
+    activePark.center_lat,
+  ]);
 
   // Load real hiker trail conditions when previewing a trail
   useEffect(() => {
@@ -1126,7 +1169,7 @@ export function TrailheadKioskScreen({
               </ScrollView>
             )}
 
-            {/* Compact Hiker Status Pill: Offline Ready · Live Temp · AQI */}
+            {/* Compact Hiker Status Pill: Offline Ready · Live Temp · Sunset/Sunrise · AQI */}
             <View
               style={{
                 alignSelf: "center",
@@ -1144,7 +1187,7 @@ export function TrailheadKioskScreen({
               <Text style={{ fontFamily: ui, fontSize: 11.5, color: cream }}>
                 {packs.length > 0 ? `● ${packs.length} Offline Ready · ` : "● "}
                 {weather
-                  ? `${weather.tempF}°F ${weather.summary}`
+                  ? `${weatherSourceLabel}: ${weather.tempF}°F ${weather.summary}`
                   : `${activePark.trail_count} Surveyed Trails`}
                 {weather?.usAqi != null ? ` · AQI ${weather.usAqi}` : ""}
               </Text>
@@ -1397,11 +1440,12 @@ export function TrailheadKioskScreen({
           : 268
       : sheetHeight + 10;
 
+  const totalTrailCount = parks.reduce((acc, p) => acc + p.trail_count, 0);
   const estMin = selected
     ? estimateHikeMinutes(selected.distance_mi, selected.elevation_gain_ft)
     : 0;
   const sunsetWarning =
-    selected && weather ? checkSunsetWarning(weather.sunsetIso, estMin) : null;
+    selected && weather ? checkSunsetWarning(weather, estMin) : null;
   const aqiWarning = selected ? checkAirQualityWarning(weather) : null;
   const selectedAwayMi = selected ? distanceToTrailhead(selected) : null;
   const selectedRockHunt: RockHuntItem[] = selected?.rock_hunt?.length
@@ -1490,6 +1534,7 @@ export function TrailheadKioskScreen({
             weather && (
               <Pressable
                 accessibilityRole="button"
+                accessibilityLabel="Toggle live weather forecast"
                 onPress={() => {
                   playSfx("tap");
                   setWeatherExpanded((v) => !v);
@@ -1498,17 +1543,40 @@ export function TrailheadKioskScreen({
                   s.pill,
                   s.row,
                   {
-                    backgroundColor: "#1a3326e6",
+                    backgroundColor: "#1a3326eb",
                     paddingVertical: 9,
                     paddingHorizontal: 13,
                     gap: 6,
+                    borderWidth: 1,
+                    borderColor: "#ffffff24",
+                    maxWidth: "68%",
                   },
                 ]}
               >
-                <CloudSun size={15} color={gold} />
-                <Text style={[s.small, { color: cream, fontSize: 12 }]}>
+                {weather.isDay ? (
+                  <CloudSun size={15} color={gold} />
+                ) : (
+                  <Moon size={14} color={gold} />
+                )}
+                <Text
+                  numberOfLines={1}
+                  style={[s.small, { color: cream, fontSize: 12 }]}
+                >
                   {weather.tempF}°F · {weather.summary}
-                  {weather.sunsetLabel ? ` · ☀︎ ${weather.sunsetLabel}` : ""}
+                  {weather.isDay && weather.sunsetLabel
+                    ? ` · Sunset ${weather.sunsetLabel}`
+                    : !weather.isDay
+                      ? (() => {
+                          const upcomingSunrise =
+                            weather.sunriseEpochMs != null &&
+                            Date.now() < weather.sunriseEpochMs
+                              ? weather.sunriseLabel
+                              : weather.nextSunriseLabel || weather.sunriseLabel;
+                          return upcomingSunrise
+                            ? ` · Sunrise ${upcomingSunrise}`
+                            : "";
+                        })()
+                      : ""}
                 </Text>
               </Pressable>
             )
@@ -1519,22 +1587,38 @@ export function TrailheadKioskScreen({
             <View style={{ gap: 8, alignItems: "center" }}>
             <Pressable
               accessibilityRole="button"
-              accessibilityLabel="Switch map layer"
+              accessibilityLabel={`Switch map layer, currently ${MAP_LAYER_LABELS[layer]}`}
               onPress={() => {
                 playSfx("tap");
-                setLayer((l) => (l === "topo" ? "satellite" : "topo"));
+                setLayer((cur) => {
+                  const idx = MAP_LAYER_ORDER.indexOf(cur);
+                  return MAP_LAYER_ORDER[(idx + 1) % MAP_LAYER_ORDER.length];
+                });
               }}
               style={{
-                backgroundColor: layer === "satellite" ? gold : "#f5f0e6f2",
-                width: 42,
-                height: 42,
-                borderRadius: 21,
+                backgroundColor: layer === "topo" ? "#f5f0e6f2" : gold,
+                minWidth: 44,
+                paddingVertical: 7,
+                paddingHorizontal: 6,
+                borderRadius: 18,
                 alignItems: "center",
                 justifyContent: "center",
-                boxShadow: "0 3px 10px #0003",
+                gap: 2,
+                borderWidth: 1,
+                borderColor: layer === "topo" ? "#1a332622" : "#fff4cf",
+                boxShadow: "0 4px 12px #0003",
               }}
             >
-              <Layers size={19} color={pine} />
+              <Layers size={17} color={pine} />
+              <Text
+                style={{
+                  fontFamily: ui,
+                  fontSize: 9,
+                  color: pine,
+                }}
+              >
+                {MAP_LAYER_LABELS[layer]}
+              </Text>
             </Pressable>
 
             <Pressable
@@ -1607,7 +1691,7 @@ export function TrailheadKioskScreen({
           )}
         </View>
 
-        {/* EXPANDABLE WEATHER + AQI + UV POPOVER */}
+        {/* EXPANDABLE WEATHER + LOCAL CLOCK + AQI + UV POPOVER */}
         {weatherExpanded && weather && mode !== "live" && (
           <View
             style={[
@@ -1616,19 +1700,45 @@ export function TrailheadKioskScreen({
                 backgroundColor: "#f5f0e6fa",
                 borderColor: "#1a332626",
                 marginRight: 52,
+                gap: 9,
               },
             ]}
           >
             <View style={s.between}>
-              <Text style={s.label}>
-                {selected ? title(selected) : activePark.name} Forecast
-              </Text>
-              <Text style={s.small}>
+              <View style={{ flex: 1 }}>
+                <Text style={s.label} numberOfLines={1}>
+                  {weatherSourceLabel} Forecast
+                </Text>
+                <Text style={[s.small, { fontSize: 11 }]}>
+                  Local time {formatLocationClock(weather.utcOffsetSeconds, weather.tzAbbrev)}
+                </Text>
+              </View>
+              <Text style={[s.small, { fontSize: 11 }]}>
                 Wind {weather.windMph} mph
                 {weather.usAqi != null ? ` · AQI ${weather.usAqi}` : ""}
                 {weather.uvIndex != null ? ` · UV ${weather.uvIndex}` : ""}
               </Text>
             </View>
+            {(weather.sunriseLabel || weather.sunsetLabel) && (
+              <View style={[s.row, { gap: 14 }]}>
+                {weather.sunriseLabel && (
+                  <View style={[s.row, { gap: 4 }]}>
+                    <Sunrise size={13} color={sienna} />
+                    <Text style={[s.small, { fontSize: 11 }]}>
+                      Sunrise {weather.sunriseLabel}
+                    </Text>
+                  </View>
+                )}
+                {weather.sunsetLabel && (
+                  <View style={[s.row, { gap: 4 }]}>
+                    <Sunset size={13} color={sienna} />
+                    <Text style={[s.small, { fontSize: 11 }]}>
+                      Sunset {weather.sunsetLabel}
+                    </Text>
+                  </View>
+                )}
+              </View>
+            )}
             <ScrollView
               horizontal
               showsHorizontalScrollIndicator={false}
@@ -1919,7 +2029,7 @@ export function TrailheadKioskScreen({
                 )}
                 <View style={s.box}>
                   <Text style={s.label}>Download Whole Park</Text>
-                  {parks.slice(0, 6).map((p) => {
+                  {parks.map((p) => {
                     const key = `park:${p.park_id}`;
                     const hasPark = packs.some((x) => x.trailId === key);
                     const busy = downloadingKey === key;
@@ -2299,7 +2409,7 @@ export function TrailheadKioskScreen({
                         ? ({ outlineStyle: "none" } as Record<string, string>)
                         : {},
                     ]}
-                    placeholder="Search all 675 trails (e.g. Cuyahoga, Malibu)..."
+                    placeholder={`Search all ${totalTrailCount.toLocaleString()} trails (e.g. Yosemite, Hocking)...`}
                     placeholderTextColor="#616d64"
                   />
                   {query.length > 0 && (
@@ -2391,7 +2501,7 @@ export function TrailheadKioskScreen({
                   })}
                 </ScrollView>
 
-                {/* Clean Difficulty / Saved Filter Row */}
+                {/* Clean Difficulty / Saved Filter Row + Compact Map Color Legend */}
                 <ScrollView
                   horizontal
                   showsHorizontalScrollIndicator={false}
@@ -2428,6 +2538,27 @@ export function TrailheadKioskScreen({
                   })}
                 </ScrollView>
 
+                <View style={[s.row, { gap: 10, flexWrap: "wrap" }]}>
+                  {[
+                    ["#2e6f40", "Easy"],
+                    ["#1A3326", "Moderate"],
+                    ["#C85A2B", "Hard"],
+                    ["#D4A024", "Claimed"],
+                  ].map(([dot, lbl]) => (
+                    <View key={lbl} style={[s.row, { gap: 4 }]}>
+                      <View
+                        style={{
+                          width: 8,
+                          height: 8,
+                          borderRadius: 4,
+                          backgroundColor: dot,
+                        }}
+                      />
+                      <Text style={[s.small, { fontSize: 10.5 }]}>{lbl}</Text>
+                    </View>
+                  ))}
+                </View>
+
                 {searching && (
                   <Text style={s.small}>Searching real PostGIS trails...</Text>
                 )}
@@ -2447,7 +2578,7 @@ export function TrailheadKioskScreen({
                   {!displayedTrails.length && !searching && (
                     <Text style={s.small}>
                       No matching trails in this area. Pan the map or search
-                      “Angeles”, “Cuyahoga”, “Malibu”, or “Joshua Tree”.
+                      “Angeles”, “Yosemite”, “Marin”, “Tahoe”, or “Hocking Hills”.
                     </Text>
                   )}
                 </View>

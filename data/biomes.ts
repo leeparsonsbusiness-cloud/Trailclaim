@@ -99,16 +99,17 @@ export function classifyAtmosphere(
 
 export function classifyDaylight(weather: TrailWeather | null): DaylightPhase {
   const now = Date.now();
-  if (weather?.sunsetIso && weather?.sunriseIso) {
-    const sr = new Date(weather.sunriseIso).getTime();
-    const ss = new Date(weather.sunsetIso).getTime();
-    if (Number.isFinite(sr) && Number.isFinite(ss)) {
-      if (now < sr - 25 * 60000 || now > ss + 35 * 60000) return "night";
-      if (Math.abs(now - ss) <= 40 * 60000 || Math.abs(now - sr) <= 35 * 60000) {
-        return "sunset";
-      }
-      return "day";
+  if (weather?.sunriseEpochMs != null && weather?.sunsetEpochMs != null) {
+    const sr = weather.sunriseEpochMs;
+    const ss = weather.sunsetEpochMs;
+    if (now < sr - 25 * 60000 || now > ss + 35 * 60000) return "night";
+    if (Math.abs(now - ss) <= 40 * 60000 || Math.abs(now - sr) <= 35 * 60000) {
+      return "sunset";
     }
+    return "day";
+  }
+  if (weather && typeof weather.isDay === "boolean" && !weather.isDay) {
+    return "night";
   }
   const hr = new Date().getHours();
   if (hr < 6 || hr >= 20) return "night";
@@ -121,8 +122,10 @@ export function classifyDaylight(weather: TrailWeather | null): DaylightPhase {
  * - Real snowfall -> Alpine Snow
  * - Real rain or dense fog -> Coastal Mist
  * - Joshua Tree / >88F dry heat -> Red Rock Canyon
- * - Cuyahoga / Autumn -> Appalachian Autumn
- * - Sunny mountain / SoCal -> High Sierra
+ * - Ohio parks (Cuyahoga, Hocking Hills, Mohican) -> Appalachian Autumn (or Snow in winter freeze)
+ * - Marin / Santa Cruz Redwoods -> Coastal Mist
+ * - Lake Tahoe / San Bernardino cold -> Alpine Snow
+ * - Sunny mountain / Yosemite / SoCal -> High Sierra
  */
 export function resolveLivingBiome(
   preferredBiomeId: BiomeId | string | null | undefined,
@@ -132,6 +135,11 @@ export function resolveLivingBiome(
 ): Biome {
   if (!autoWeather) return findBiome(preferredBiomeId);
 
+  const isOhioPark =
+    activeParkId === "cuyahoga" ||
+    activeParkId === "hocking-hills" ||
+    activeParkId === "mohican-ohio";
+
   if (weather) {
     const atmo = classifyAtmosphere(weather, "high_sierra");
     if (atmo === "snow") return findBiome("alpine_snow");
@@ -139,16 +147,22 @@ export function resolveLivingBiome(
     if (weather.weatherCode === 45 || weather.weatherCode === 48) {
       return findBiome("pnw_rainforest");
     }
-    if (weather.tempF >= 88 && activeParkId !== "cuyahoga") {
+    if (weather.tempF >= 88 && !isOhioPark) {
       return findBiome("high_desert");
     }
   }
 
   if (activeParkId === "joshua-tree") return findBiome("high_desert");
-  if (activeParkId === "san-bernardino" && (weather?.tempF ?? 55) <= 40) {
+  if (activeParkId === "marin-tam" || activeParkId === "santa-cruz-redwoods") {
+    return findBiome("pnw_rainforest");
+  }
+  if (
+    (activeParkId === "san-bernardino" || activeParkId === "tahoe-desolation") &&
+    (weather?.tempF ?? 55) <= 42
+  ) {
     return findBiome("alpine_snow");
   }
-  if (activeParkId === "cuyahoga") {
+  if (isOhioPark) {
     const month = new Date().getMonth(); // 0=Jan..11=Dec
     if (month === 11 || month === 0 || month === 1) {
       return (weather?.tempF ?? 38) <= 36

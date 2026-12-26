@@ -152,6 +152,12 @@ export function shortParkName(name?: string | null): string {
   if (lower.includes("santa monica")) return "Santa Monica";
   if (lower.includes("san bernardino")) return "San Bernardino";
   if (lower.includes("cuyahoga")) return "Cuyahoga Valley";
+  if (lower.includes("hocking")) return "Hocking Hills";
+  if (lower.includes("mohican")) return "Mohican & Ohio";
+  if (lower.includes("marin") || lower.includes("tam")) return "Marin & Mt. Tam";
+  if (lower.includes("yosemite")) return "Yosemite";
+  if (lower.includes("tahoe")) return "Lake Tahoe";
+  if (lower.includes("big basin") || lower.includes("santa cruz")) return "Santa Cruz";
   if (lower.includes("joshua")) return "Joshua Tree";
   if (lower.includes("cleveland")) return "Cleveland";
   return name.split(" &")[0].replace(" National Forest", " NF").replace(" National Park", " NP");

@@ -64,7 +64,7 @@ import type {
   UserProfile,
 } from "../types/schema";
 import { findBiome } from "../data/biomes";
-import { playSfx } from "../services/audio/soundscape";
+import { playSfx, syncCampfireCrackle } from "../services/audio/soundscape";
 
 const webNoOutline =
   Platform.OS === "web"
@@ -115,6 +115,7 @@ const TIME_CHOICES = [
 export function CampfireHubScreen(p: Props) {
   const { user, profile } = useAuth();
   const {
+    parks,
     activePark,
     friendships,
     signatureTrails,
@@ -122,6 +123,19 @@ export function CampfireHubScreen(p: Props) {
     unreadCount,
     pendingFriendCount,
   } = useTrailclaimStore();
+
+  const totalTrailCount = useMemo(
+    () => parks.reduce((acc, pk) => acc + pk.trail_count, 0),
+    [parks],
+  );
+
+  // Subtle low-volume campfire wood crackle while sitting at Campfire
+  useEffect(() => {
+    void syncCampfireCrackle(true);
+    return () => {
+      void syncCampfireCrackle(false);
+    };
+  }, []);
 
   const [tab, setTab] = useState(p.initialTab ?? 0);
 
@@ -1238,10 +1252,11 @@ export function CampfireHubScreen(p: Props) {
                 ))}
               </View>
 
-              {/* Live Scoped Trail Picker (Active Park Default + Search All 675 Trails) */}
+              {/* Live Scoped Trail Picker (Active Park Default + Search All Trails) */}
               <View style={{ gap: 7 }}>
                 <Text style={s.kicker}>
-                  ATTACH A TRAIL IN {parkShort.toUpperCase()} (OR SEARCH ALL 675)
+                  ATTACH A TRAIL IN {parkShort.toUpperCase()} (OR SEARCH ALL{" "}
+                  {totalTrailCount.toLocaleString()})
                 </Text>
                 <TextInput
                   value={evTrailQ}

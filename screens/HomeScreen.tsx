@@ -13,6 +13,7 @@ import {
 import ChevronRight from "lucide-react-native/icons/chevron-right";
 import ChevronUp from "lucide-react-native/icons/chevron-up";
 import CloudSun from "lucide-react-native/icons/cloud-sun";
+import Moon from "lucide-react-native/icons/moon";
 import Layers from "lucide-react-native/icons/layers";
 import Navigation from "lucide-react-native/icons/navigation";
 import X from "lucide-react-native/icons/x";
@@ -207,7 +208,11 @@ export function HomeScreen({
                   borderColor: "#ffffff22",
                 }}
               >
-                <CloudSun size={12} color={gold} />
+                {liveWeather.isDay ? (
+                  <CloudSun size={12} color={gold} />
+                ) : (
+                  <Moon size={12} color={gold} />
+                )}
                 <Text style={{ fontFamily: ui, fontSize: 10.5, color: cream }}>
                   {liveWeather.tempF}°F · {liveWeather.summary}
                 </Text>
