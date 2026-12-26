@@ -8,13 +8,7 @@ import {
 } from "react-native";
 import { useEffect, useRef, type ReactNode } from "react";
 import { LinearGradient } from "expo-linear-gradient";
-import Svg, {
-  Defs,
-  LinearGradient as Wash,
-  Stop,
-  Path,
-  Circle,
-} from "react-native-svg";
+import Svg, { Path, Circle } from "react-native-svg";
 import { gold, pine } from "../theme/tokens";
 import type {
   Biome,
@@ -22,9 +16,12 @@ import type {
   WeatherAtmosphere,
 } from "../data/biomes";
 
+// Calibrated to the exact landmarks across all 5 photorealistic Home plates:
+// Trailhead (146,688) -> Campfire (224,588) -> Rocks (288,464) -> Castle (288,304) -> Summit Peak (124,208)
 const TRAIL_PATH =
-  "M148 790 Q190 735 126 686 C36 626 322 630 264 562 S62 528 148 432 S348 390 278 290 S64 240 124 158";
-const PATH_LENGTH = 1320;
+  "M146 688 C236 690 364 606 346 530 C332 478 296 474 288 464 C266 440 242 426 276 406 C332 374 374 344 288 304 C216 272 198 242 124 208";
+const CAMPFIRE_BRANCH = "M224 588 C196 552 126 520 156 472 C188 422 214 396 276 406";
+const PATH_LENGTH = 1380;
 
 export function Scene({
   biome,
@@ -32,6 +29,7 @@ export function Scene({
   daylight = "day",
   claimPct = 0,
   campfireHot = false,
+  hideTrail = false,
   plate,
 }: {
   biome: Biome;
@@ -39,6 +37,7 @@ export function Scene({
   daylight?: DaylightPhase;
   claimPct?: number;
   campfireHot?: boolean;
+  hideTrail?: boolean;
   plate?: ReactNode;
 }) {
   const weatherAnim = useRef(new Animated.Value(0)).current;
@@ -108,12 +107,12 @@ export function Scene({
 
   const skyTint: [string, string, string] =
     daylight === "night"
-      ? ["#040d14d4", "#08171c77", "#061511cc"]
+      ? ["#040d14c2", "#08171c55", "#061511b8"]
       : daylight === "sunset"
-        ? ["#3c1d1088", "#d4843628", "#0b1e16ad"]
+        ? ["#3c1d1066", "#d4843618", "#0b1e168c"]
         : atmosphere === "rain" || atmosphere === "mist"
-          ? ["#172526aa", "#2c3c3c3a", "#081c15aa"]
-          : ["#081c199c", "#182c230c", "#071f19a8"];
+          ? ["#17252680", "#2c3c3c18", "#081c1588"]
+          : ["#081c1958", "#00000000", "#071f1972"];
 
   return (
     <View
@@ -131,117 +130,142 @@ export function Scene({
       {/* Real Day / Sunset / Starry Twilight Atmosphere */}
       <LinearGradient colors={skyTint} style={StyleSheet.absoluteFill} />
 
-      {/* Crisp mountain silhouette & dynamic Claim Gold trail path */}
-      <Svg
-        width="100%"
-        height="100%"
-        viewBox="0 0 400 800"
-        preserveAspectRatio="none"
-        style={StyleSheet.absoluteFill}
-      >
-        <Landmarks daylight={daylight} />
-
-        {/* Unclaimed dim baseline path */}
-        <Path
-          d={TRAIL_PATH}
-          fill="none"
-          stroke="#f5f0e6"
-          strokeWidth={2.5}
-          strokeDasharray="6 6"
-          opacity={0.32}
-        />
-
-        {/* Dynamic Claim Gold glowing path climbing higher as Park % grows */}
-        {[15, 7, 3, 1.3].map((w, i) => (
+      {/* Dynamic Claim Gold trail path over the real photographic landmarks */}
+      {!hideTrail && (
+        <Svg
+          width="100%"
+          height="100%"
+          viewBox="0 0 400 800"
+          preserveAspectRatio="none"
+          style={StyleSheet.absoluteFill}
+        >
+          {/* Subtle valley branch leading from the Campfire clearing */}
           <Path
-            key={w}
+            d={CAMPFIRE_BRANCH}
+            fill="none"
+            stroke="#f5f0e6"
+            strokeWidth={2}
+            strokeDasharray="5 6"
+            opacity={0.3}
+          />
+
+          {/* Unclaimed dim baseline path */}
+          <Path
             d={TRAIL_PATH}
             fill="none"
-            stroke={i === 3 ? "#fff0b3" : gold}
-            strokeWidth={w}
-            strokeDasharray={`${PATH_LENGTH} ${PATH_LENGTH}`}
-            strokeDashoffset={dashOffset}
-            strokeLinecap="round"
-            opacity={[
-              daylight === "night" ? 0.22 : 0.14,
-              daylight === "night" ? 0.45 : 0.32,
-              0.95,
-              1,
-            ][i]}
+            stroke="#f5f0e6"
+            strokeWidth={2.4}
+            strokeDasharray="6 6"
+            opacity={0.36}
           />
-        ))}
 
-        {/* Glowing trail anchor nodes */}
-        {[
-          [126, 686],
-          [264, 562],
-          [148, 432],
-          [278, 290],
-          [124, 158],
-        ].map(([cx, cy], idx) => (
-          <Circle
-            key={idx}
-            cx={cx}
-            cy={cy}
-            r={5}
-            fill="#ffd670"
-            stroke="#fff7dc"
-            strokeWidth={1.6}
-            opacity={0.92}
-          />
-        ))}
-      </Svg>
+          {/* Dynamic Claim Gold glowing path climbing higher as Park % grows */}
+          {[14, 7, 3, 1.3].map((w, i) => (
+            <Path
+              key={w}
+              d={TRAIL_PATH}
+              fill="none"
+              stroke={i === 3 ? "#fff2bf" : gold}
+              strokeWidth={w}
+              strokeDasharray={`${PATH_LENGTH} ${PATH_LENGTH}`}
+              strokeDashoffset={dashOffset}
+              strokeLinecap="round"
+              opacity={[
+                daylight === "night" ? 0.26 : 0.16,
+                daylight === "night" ? 0.48 : 0.34,
+                0.96,
+                1,
+              ][i]}
+            />
+          ))}
 
-      {/* ALWAYS-LIVE CAMPFIRE EMBER GLOW & RISING SMOKE WISPS AT (66%, 70%) */}
+          {/* Glowing trail anchor nodes aligned to real plate landmarks */}
+          {[
+            [146, 688],
+            [224, 588],
+            [288, 464],
+            [288, 304],
+            [124, 208],
+          ].map(([cx, cy], idx) => (
+            <Circle
+              key={idx}
+              cx={cx}
+              cy={cy}
+              r={5.2}
+              fill="#ffd670"
+              stroke="#fff8e0"
+              strokeWidth={1.6}
+              opacity={0.94}
+            />
+          ))}
+        </Svg>
+      )}
+
+      {/* ALWAYS-LIVE CAMPFIRE EMBER GLOW & RISING SMOKE WISPS AT REAL RIVER CAMPFIRE PIT (55%, 77.5%) */}
       <View
         style={{
           position: "absolute",
-          left: "65%",
-          top: "69%",
-          width: 90,
+          left: "55%",
+          top: "77.5%",
+          width: 84,
           height: 150,
-          marginLeft: -45,
-          marginTop: -125,
+          marginLeft: -42,
+          marginTop: -128,
         }}
       >
-        {/* Warm breathing hearth glow */}
+        {/* Soft feathered breathing hearth glow */}
         <Animated.View
           style={{
             position: "absolute",
             bottom: 8,
-            left: 16,
-            width: 58,
-            height: 44,
-            borderRadius: 30,
+            left: 22,
+            width: 40,
+            height: 26,
+            borderRadius: 20,
             backgroundColor: campfireHot ? "#ff7b24" : "#ffa83b",
             opacity: pulseAnim.interpolate({
               inputRange: [0, 1],
               outputRange: [
-                daylight === "night" ? 0.28 : 0.16,
-                daylight === "night" ? 0.56 : 0.34,
+                daylight === "night" ? 0.16 : 0.08,
+                daylight === "night" ? 0.34 : 0.18,
               ],
             }),
             transform: [
               {
                 scale: pulseAnim.interpolate({
                   inputRange: [0, 1],
-                  outputRange: [0.92, 1.14],
+                  outputRange: [0.92, 1.18],
                 }),
               },
             ],
           }}
         />
+        <Animated.View
+          style={{
+            position: "absolute",
+            bottom: 13,
+            left: 33,
+            width: 18,
+            height: 12,
+            borderRadius: 10,
+            backgroundColor: "#ffd261",
+            opacity: pulseAnim.interpolate({
+              inputRange: [0, 1],
+              outputRange: [0.22, 0.45],
+            }),
+          }}
+        />
         {/* 7 rising translucent smoke wisps */}
         {Array.from({ length: 7 }, (_, i) => {
           const p = Animated.modulo(Animated.add(smokeAnim, i / 7), 1);
-          const wispSize = 18 + (i % 3) * 10;
+          const wispSize = 16 + (i % 3) * 9;
           return (
             <Animated.View
               key={`smoke-${i}`}
               style={{
                 position: "absolute",
-                bottom: 24,
-                left: 36 + ((i % 3) - 1) * 6,
+                bottom: 22,
+                left: 34 + ((i % 3) - 1) * 5,
                 width: wispSize,
                 height: wispSize,
                 borderRadius: wispSize,
@@ -251,17 +275,17 @@ export function Scene({
                   outputRange: [0, 0.28, 0.12, 0],
                 }),
                 transform: [
-                  { translateY: Animated.multiply(p, -108) },
+                  { translateY: Animated.multiply(p, -104) },
                   {
                     translateX: Animated.multiply(
                       p,
-                      (i % 2 === 0 ? 1 : -1) * (10 + i * 2),
+                      (i % 2 === 0 ? 1 : -1) * (9 + i * 2),
                     ),
                   },
                   {
                     scale: p.interpolate({
                       inputRange: [0, 1],
-                      outputRange: [0.55, 2.2],
+                      outputRange: [0.5, 2.1],
                     }),
                   },
                 ],
@@ -277,8 +301,8 @@ export function Scene({
               key={`spark-${i}`}
               style={{
                 position: "absolute",
-                bottom: 20,
-                left: 42 + ((i * 7) % 14) - 7,
+                bottom: 18,
+                left: 40 + ((i * 7) % 12) - 6,
                 width: 3,
                 height: 3,
                 borderRadius: 2,
@@ -288,8 +312,8 @@ export function Scene({
                   outputRange: [0, 0.95, 0.4, 0],
                 }),
                 transform: [
-                  { translateY: Animated.multiply(p, -64) },
-                  { translateX: Animated.multiply(p, Math.sin(i * 2) * 14) },
+                  { translateY: Animated.multiply(p, -60) },
+                  { translateX: Animated.multiply(p, Math.sin(i * 2) * 12) },
                 ],
               }}
             />
@@ -409,45 +433,5 @@ export function Scene({
           ))}
       </Animated.View>
     </View>
-  );
-}
-
-function Landmarks({ daylight }: { daylight: DaylightPhase }) {
-  const ridges = [
-    "M0 168L21 154 33 156 56 136 68 139 85 117 91 120 99 108 105 112 118 98 129 115 135 114 147 132 157 129 178 151 189 149 234 176 252 169 293 185 342 172 400 188V270H0Z",
-    "M0 336L49 311 85 310 155 326 191 305 231 299 242 282 261 280 270 257 291 255 306 246 333 259 347 247 361 248 400 221V390H0Z",
-    "M0 579L40 566 74 561 131 587 177 577 203 579 243 557 275 551 313 549 349 523 355 528 379 516 400 519V659H0Z",
-  ];
-  return (
-    <>
-      <Defs>
-        <Wash id="ridgeline" x1="0%" y1="0%" x2="0%" y2="100%">
-          <Stop
-            offset="0%"
-            stopColor="#0b211b"
-            stopOpacity={daylight === "night" ? 0.52 : 0.34}
-          />
-          <Stop offset="90%" stopColor="#12281e" stopOpacity={0} />
-        </Wash>
-      </Defs>
-      {ridges.map((d) => (
-        <Path key={d} d={d} fill="url(#ridgeline)" />
-      ))}
-      <Path fill={gold} d="M122 104V84L137 89 124 94V104Z" />
-      <Path
-        fill="#10231e"
-        opacity={0.78}
-        d="M258 265V238L264 227 270 238V246H276V223L282 209 288 223V241H292V233L297 222 302 233V244H308V228L313 220 319 228V264Z"
-      />
-      <Path
-        fill={gold}
-        opacity={daylight === "night" ? 0.95 : 0.65}
-        d="M280 228h3v7h-3Z M263 241h3v6h-3Z M309 234h3v6h-3Z"
-      />
-      <Path
-        fill="#e89435"
-        d="M258 552Q249 540 262 526L262 536Q269 529 267 519Q290 539 273 552Z"
-      />
-    </>
   );
 }

@@ -93,7 +93,7 @@ export function AuthOnboardingGate() {
   return (
     <View style={{ flex: 1, backgroundColor: pine }}>
       <Image
-        source={require("../assets/sierra.jpg")}
+        source={require("../assets/home-sierra.jpg")}
         style={StyleSheet.absoluteFill}
       />
       <LinearGradient

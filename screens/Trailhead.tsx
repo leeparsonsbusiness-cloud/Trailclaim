@@ -959,9 +959,10 @@ export function TrailheadKioskScreen({
           atmosphere={atmosphere}
           daylight={daylight}
           claimPct={0}
+          hideTrail
         />
         <LinearGradient
-          colors={["#091a12b8", "#0b1e1555", "#091a12d8"]}
+          colors={["#091a12a8", "#0b1e1538", "#091a12c8"]}
           style={StyleSheet.absoluteFill}
         />
 
@@ -973,7 +974,7 @@ export function TrailheadKioskScreen({
             paddingTop: 14,
             paddingBottom: 24,
             justifyContent: "space-between",
-            gap: 14,
+            gap: 12,
           }}
         >
           {/* Kiosk Top Bar */}
@@ -1043,27 +1044,30 @@ export function TrailheadKioskScreen({
             </View>
           </View>
 
-          {/* RUSTIC WOODEN TRAILHEAD KIOSK BOARD FRAME */}
-          <View
-            style={{
-              backgroundColor: "#4b3828",
-              borderRadius: 22,
-              padding: 11,
-              borderWidth: 3,
-              borderColor: "#6d533c",
-              gap: 10,
-              boxShadow: "0 14px 36px #0007",
-            }}
-          >
-            {/* Shingle roof accent bar */}
-            <View
+          {/* RUSTIC WOODEN TRAILHEAD KIOSK BOARD WITH REAL SHINGLED CEDAR ROOF */}
+          <View style={{ alignItems: "center" }}>
+            <Image
+              source={require("../assets/kiosk-roof.png")}
+              resizeMode="stretch"
               style={{
-                height: 8,
-                backgroundColor: "#36271c",
-                borderRadius: 4,
-                marginHorizontal: -4,
+                width: "104%",
+                height: 62,
+                marginBottom: -8,
+                zIndex: 2,
               }}
             />
+            <View
+              style={{
+                width: "98%",
+                backgroundColor: "#4b3828eb",
+                borderRadius: 18,
+                padding: 11,
+                borderWidth: 3,
+                borderColor: "#6d533c",
+                gap: 10,
+                boxShadow: "0 14px 36px #0007",
+              }}
+            >
 
             {/* Interactive Map Window Inside the Kiosk (1-Tap Expands to Full Map!) */}
             <Pressable
@@ -1205,6 +1209,7 @@ export function TrailheadKioskScreen({
                   Real USGS geology
                 </Text>
               </View>
+            </View>
             </View>
           </View>
 

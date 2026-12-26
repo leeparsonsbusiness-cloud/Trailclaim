@@ -16,7 +16,7 @@ import { LinearGradient } from "expo-linear-gradient";
 import BadgeCheck from "lucide-react-native/icons/badge-check";
 import { Back, s } from "./Field";
 import { pine, gold, cream, ui } from "../theme/tokens";
-import { biomes, type Biome } from "../data/biomes";
+import type { Biome } from "../data/biomes";
 
 export type Props = {
   biome: Biome;
@@ -148,23 +148,9 @@ export function Fire() {
 
 export function HeaderImage({ kind, biome }: { kind: string; biome?: Biome }) {
   if (kind === "Campfire" && biome) {
-    const i = Math.max(
-      0,
-      biomes.findIndex((b) => b.id === biome.id),
-    );
     return (
       <View style={[StyleSheet.absoluteFill, { overflow: "hidden" }]}>
-        <Image
-          source={require("../assets/campfires.png")}
-          resizeMode="stretch"
-          style={{
-            position: "absolute",
-            width: "202%",
-            height: "303%",
-            left: i % 2 ? "-101.5%" : "-0.5%",
-            top: (-0.5 - Math.floor(i / 2) * 101 + "%") as `${number}%`,
-          }}
-        />
+        <Image source={biome.campfireImage} style={s.photo} />
         <Fire />
       </View>
     );
@@ -176,11 +162,11 @@ export function HeaderImage({ kind, biome }: { kind: string; biome?: Biome }) {
     return (
       <View style={[StyleSheet.absoluteFill, { overflow: "hidden" }]}>
         <Image
-          source={biome ? biome.image : require("../assets/snow.jpg")}
+          source={biome ? biome.peakImage : require("../assets/peak-snow.jpg")}
           style={s.photo}
         />
         <LinearGradient
-          colors={["#08181255", "#0b2016aa"]}
+          colors={["#08181244", "#0b201622", "#071710b8"]}
           style={StyleSheet.absoluteFill}
         />
       </View>
@@ -188,7 +174,7 @@ export function HeaderImage({ kind, biome }: { kind: string; biome?: Biome }) {
   }
   return (
     <Image
-      source={biome ? biome.image : require("../assets/ridge.jpg")}
+      source={biome ? biome.peakImage : require("../assets/ridge.jpg")}
       style={s.photo}
     />
   );
