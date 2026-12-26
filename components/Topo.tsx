@@ -1,6 +1,13 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { View, Text, StyleSheet } from "react-native";
-import Svg, { Polyline, Polygon, Circle } from "react-native-svg";
+import Svg, {
+  Defs,
+  LinearGradient as SvgGradient,
+  Stop,
+  Path,
+  Line,
+  Circle,
+} from "react-native-svg";
 import {
   Map,
   Camera,
@@ -13,6 +20,7 @@ import {
 } from "@maplibre/maplibre-react-native";
 import { pine, gold, mono, sienna, cream, ui } from "../theme/tokens";
 import { Point, gpsRoute, route, segment } from "../data/hikes";
+import { shortParkName } from "./Field";
 import type { ParkCluster, Trail } from "../types/schema";
 import {
   USGS_SATELLITE_STYLE,
@@ -198,8 +206,8 @@ export function Topo({
         id: p.park_id,
         properties: {
           park_id: p.park_id,
-          label: `${p.name.split(" ")[0]} · ${p.trail_count}`,
-          count: p.trail_count,
+          label: `${shortParkName(p.name)} · ${p.trail_count}`,
+          count: String(p.trail_count),
         },
         geometry: {
           type: "Point" as const,
@@ -353,7 +361,7 @@ export function Topo({
             bounds: initialBounds,
             padding: full
               ? { top: 84, right: 24, bottom: bottomInset, left: 24 }
-              : { top: 20, right: 20, bottom: 20, left: 20 },
+              : { top: 16, right: 20, bottom: 44, left: 20 },
           }}
           maxZoom={16}
         />
@@ -384,7 +392,7 @@ export function Topo({
           </GeoJSONSource>
         )}
 
-        {/* Zoomed-out Park Cluster Bubbles */}
+        {/* Zoomed-out Park Cluster Bubbles with Count Labels */}
         {showClusters && clustersGeoJson.features.length > 0 && (
           <GeoJSONSource
             id="park-clusters"
@@ -399,10 +407,22 @@ export function Topo({
               id="park-cluster-circles"
               type="circle"
               paint={{
-                "circle-radius": 18,
+                "circle-radius": 22,
                 "circle-color": pine,
                 "circle-stroke-color": gold,
                 "circle-stroke-width": 2.5,
+              }}
+            />
+            <Layer
+              id="park-cluster-labels"
+              type="symbol"
+              layout={{
+                "text-field": ["get", "count"],
+                "text-size": 12,
+                "text-allow-overlap": true,
+              }}
+              paint={{
+                "text-color": cream,
               }}
             />
           </GeoJSONSource>
@@ -525,7 +545,7 @@ export function Topo({
         style={{
           position: "absolute",
           left: 10,
-          bottom: full ? Math.max(8, bottomInset - 16) : 6,
+          bottom: full ? Math.max(8, bottomInset + 6) : 6,
           fontFamily: mono,
           fontSize: 8.5,
           color: pine,
@@ -539,6 +559,22 @@ export function Topo({
       </Text>
     </View>
   );
+}
+
+function smoothPath(pts: number[][]): string {
+  if (!pts.length) return "";
+  if (pts.length === 1) return `M${pts[0][0].toFixed(1)},${pts[0][1].toFixed(1)}`;
+  let d = `M${pts[0][0].toFixed(1)},${pts[0][1].toFixed(1)}`;
+  for (let i = 1; i < pts.length; i++) {
+    const prev = pts[i - 1];
+    const curr = pts[i];
+    const midX = (prev[0] + curr[0]) / 2;
+    const midY = (prev[1] + curr[1]) / 2;
+    d += ` Q${prev[0].toFixed(1)},${prev[1].toFixed(1)} ${midX.toFixed(1)},${midY.toFixed(1)}`;
+  }
+  const last = pts[pts.length - 1];
+  d += ` L${last[0].toFixed(1)},${last[1].toFixed(1)}`;
+  return d;
 }
 
 export function Profile({
@@ -560,7 +596,7 @@ export function Profile({
       const span = Math.max(40, maxE - minE);
       return realElev.map((e, i) => [
         (300 * i) / Math.max(1, realElev.length - 1),
-        54 - ((e - minE) / span) * 44,
+        60 - ((e - minE) / span) * 48,
       ]);
     }
     return route(trail).map(([x, y], i, points) => [
@@ -571,7 +607,8 @@ export function Profile({
     ]);
   }, [realElev, trail]);
 
-  const data = pts.map((a) => a.join(",")).join(" ");
+  const strokeD = smoothPath(pts);
+  const fillD = pts.length ? `${strokeD} L300,70 L0,70 Z` : "";
   const clamped =
     progress !== undefined ? Math.min(1, Math.max(0, progress)) : undefined;
   const dotIdx =
@@ -585,22 +622,50 @@ export function Profile({
     : trail.summit_elevation_ft ?? null;
 
   return (
-    <View style={{ gap: 4 }}>
+    <View style={{ gap: 6 }}>
       <Svg
         width="100%"
-        height={64}
-        viewBox="0 0 300 64"
+        height={72}
+        viewBox="0 0 300 72"
         preserveAspectRatio="none"
       >
-        <Polygon points={"0,64 " + data + " 300,64"} fill="#d4a02440" />
-        <Polyline points={data} stroke={gold} fill="none" strokeWidth={2.4} />
+        <Defs>
+          <SvgGradient id="elevFillNative" x1="0" y1="0" x2="0" y2="1">
+            <Stop offset="0%" stopColor={gold} stopOpacity={0.42} />
+            <Stop offset="100%" stopColor={gold} stopOpacity={0.04} />
+          </SvgGradient>
+        </Defs>
+        {[18, 40, 62].map((y) => (
+          <Line
+            key={y}
+            x1="0"
+            y1={y}
+            x2="300"
+            y2={y}
+            stroke="#1a3326"
+            strokeOpacity={0.08}
+            strokeDasharray="3 4"
+            strokeWidth={1}
+          />
+        ))}
+        {!!fillD && <Path d={fillD} fill="url(#elevFillNative)" />}
+        {!!strokeD && (
+          <Path
+            d={strokeD}
+            stroke={gold}
+            fill="none"
+            strokeWidth={2.5}
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          />
+        )}
         {dot && (
           <>
-            <Circle cx={dot[0]} cy={dot[1]} r={6.5} fill="#d4a02455" />
+            <Circle cx={dot[0]} cy={dot[1]} r={7} fill="#d4a02448" />
             <Circle
               cx={dot[0]}
               cy={dot[1]}
-              r={3.5}
+              r={3.8}
               fill={gold}
               stroke={pine}
               strokeWidth={1.6}

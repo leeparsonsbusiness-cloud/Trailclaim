@@ -8,6 +8,7 @@ import {
   TextInput,
   BackHandler,
   Animated,
+  PanResponder,
   Platform,
   StyleSheet,
   Linking,
@@ -34,6 +35,8 @@ import Compass from "lucide-react-native/icons/compass";
 import Bookmark from "lucide-react-native/icons/bookmark";
 import Send from "lucide-react-native/icons/send";
 import MapIcon from "lucide-react-native/icons/map";
+import Plus from "lucide-react-native/icons/plus";
+import X from "lucide-react-native/icons/x";
 
 import type { Biome } from "../data/biomes";
 import type {
@@ -47,7 +50,16 @@ import { useTrailclaimStore } from "../data/Journal";
 import { useAuth } from "../services/supabase/AuthContext";
 import { useHike, isWebPreview } from "../data/useHike";
 import { elapsed, title, distance, gpsRoute, type Point } from "../data/hikes";
-import { s, Button, Back, Mineral, Stats } from "../components/Field";
+import {
+  s,
+  Button,
+  Back,
+  Mineral,
+  Stats,
+  formatGain,
+  formatDifficulty,
+  shortParkName,
+} from "../components/Field";
 import { Topo, Profile } from "../components/Topo";
 import { Scene } from "../components/Scene";
 import { Completion, type CompletedOuting } from "./Completion";
@@ -199,8 +211,9 @@ function TrailRow({
         </View>
         <Text style={s.small}>
           {trail.distance_mi.toFixed(1)} mi · ↑{" "}
-          {trail.elevation_gain_ft.toLocaleString()} ft · {trail.difficulty}
-          {trail.park_name ? ` · ${trail.park_name.split(" ")[0]}` : ""}
+          {trail.elevation_gain_ft.toLocaleString()} ft ·{" "}
+          {formatDifficulty(trail.difficulty)}
+          {trail.park_name ? ` · ${shortParkName(trail.park_name)}` : ""}
         </Text>
         <View style={[s.row, { gap: 8 }]}>
           {awayLabel && (
@@ -251,9 +264,10 @@ export function TrailheadKioskScreen({
 
   const [mode, setMode] = useState<Mode>(previewId ? "preview" : "kiosk_board");
   const [snap, setSnap] = useState<SheetSnap>("mid");
+  const [kioskParkPicker, setKioskParkPicker] = useState(false);
   const [mapTrails, setMapTrails] = useState<Trail[]>(signatureTrails);
   const [selected, setSelected] = useState<Trail | null>(null);
-  const [parkFilter, setParkFilter] = useState<string>("all");
+  const [parkFilter, setParkFilter] = useState<string>(activePark.park_id);
   const [diffFilter, setDiffFilter] = useState<DiffFilter>("all");
   const [query, setQuery] = useState("");
   const [searching, setSearching] = useState(false);
@@ -303,6 +317,32 @@ export function TrailheadKioskScreen({
   const transition = useRef(new Animated.Value(1)).current;
   const autoCenteredRef = useRef(Boolean(previewId));
 
+  // True touch/drag sheet handle gesture (swipe up/down between peek, mid, expanded)
+  const sheetDrag = useMemo(
+    () =>
+      PanResponder.create({
+        onMoveShouldSetPanResponder: (_, g) =>
+          Math.abs(g.dy) > 8 && Math.abs(g.dy) > Math.abs(g.dx),
+        onPanResponderRelease: (_, g) => {
+          if (g.dy < -24) {
+            playSfx("tap");
+            setSnap((cur) => (cur === "peek" ? "mid" : "expanded"));
+          } else if (g.dy > 24) {
+            playSfx("tap");
+            setSnap((cur) => (cur === "expanded" ? "mid" : "peek"));
+          }
+        },
+      }),
+    [],
+  );
+
+  // Keep parkFilter aligned with activePark when browsing Kiosk
+  useEffect(() => {
+    if (mode === "kiosk_board") {
+      setParkFilter(activePark.park_id);
+    }
+  }, [activePark.park_id, mode]);
+
   const reloadPacks = useCallback(async () => {
     const list = await listOfflinePacks();
     setPacks(list);
@@ -329,7 +369,7 @@ export function TrailheadKioskScreen({
       setMode("preview");
       setSnap("mid");
       setFitNonce((n) => n + 1);
-      if (!detail.rock_hunt?.length || !detail.elevation_profile?.length) {
+      if (!detail.rock_hunt?.length || (detail.elevation_profile?.length ?? 0) < 12) {
         void enrichTrailOnDemand(detail.id).then((enr) => {
           if (!alive || !enr) return;
           setSelected((prev) =>
@@ -439,14 +479,14 @@ export function TrailheadKioskScreen({
   }, [selected?.id]);
 
   // Unified fuzzy search across ALL 675 trails (trails, parks, cities, typos!)
+  // When user types a search term, always search globally across all parks!
   useEffect(() => {
     const q = query.trim();
-    if (!q && parkFilter === "all" && diffFilter === "all") return;
     const timer = setTimeout(() => {
       setSearching(true);
       void fetchTrailsInViewport({
         search: q,
-        parkId: parkFilter === "all" ? "" : parkFilter,
+        parkId: q ? "" : parkFilter === "all" ? "" : parkFilter,
         difficulty:
           diffFilter === "easy" || diffFilter === "moderate" || diffFilter === "hard"
             ? diffFilter
@@ -464,7 +504,7 @@ export function TrailheadKioskScreen({
           });
         }
       });
-    }, 260);
+    }, q ? 240 : 60);
     return () => clearTimeout(timer);
   }, [query, parkFilter, diffFilter]);
 
@@ -567,7 +607,7 @@ export function TrailheadKioskScreen({
       if (full) {
         setSelected(full);
         setFitNonce((n) => n + 1);
-        if (!full.rock_hunt?.length || !full.elevation_profile?.length) {
+        if (!full.rock_hunt?.length || (full.elevation_profile?.length ?? 0) < 12) {
           const enr = await enrichTrailOnDemand(full.id);
           if (enr) {
             setSelected((prev) =>
@@ -981,7 +1021,21 @@ export function TrailheadKioskScreen({
           <View style={{ gap: 10 }}>
             <View style={s.between}>
               <Back on={back} />
-              <View style={{ alignItems: "center", flex: 1, paddingHorizontal: 8 }}>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Switch park"
+                onPress={() => {
+                  playSfx("tap");
+                  setKioskParkPicker((v) => !v);
+                }}
+                style={{
+                  alignItems: "center",
+                  flex: 1,
+                  paddingHorizontal: 8,
+                  minHeight: 42,
+                  justifyContent: "center",
+                }}
+              >
                 <Text
                   style={[s.kicker, { color: cream, letterSpacing: 2, fontSize: 11 }]}
                 >
@@ -989,39 +1043,90 @@ export function TrailheadKioskScreen({
                 </Text>
                 <Text
                   numberOfLines={1}
-                  style={{ fontFamily: ui, color: "#dce5dc", fontSize: 12.5 }}
+                  style={{ fontFamily: ui, color: "#e3ebe3", fontSize: 12.5 }}
                 >
-                  {activePark.name} · {activePark.trail_count} Trails
+                  {shortParkName(activePark.name)} · {activePark.trail_count} Trails ▾
                 </Text>
-              </View>
+              </Pressable>
               <Pressable
                 accessibilityRole="button"
                 accessibilityLabel="Search or open full map"
                 onPress={() => {
                   playSfx("tap");
+                  setParkFilter(activePark.park_id);
                   setMode("map");
                   setSnap("mid");
+                  setFlyTarget({
+                    lng: activePark.center_lng,
+                    lat: activePark.center_lat,
+                    zoom: 11,
+                    nonce: Date.now(),
+                  });
                 }}
                 style={{
                   backgroundColor: "#1a3326e8",
-                  borderRadius: 20,
-                  paddingHorizontal: 11,
-                  paddingVertical: 9,
+                  borderRadius: 22,
+                  paddingHorizontal: 13,
+                  minHeight: 42,
                   flexDirection: "row",
                   alignItems: "center",
-                  gap: 5,
+                  gap: 6,
                   borderWidth: 1,
                   borderColor: "#ffffff28",
                 }}
               >
                 <Search size={14} color={gold} />
-                <Text style={{ fontFamily: ui, color: cream, fontSize: 11.5 }}>
+                <Text style={{ fontFamily: ui, color: cream, fontSize: 12 }}>
                   Map
                 </Text>
               </Pressable>
             </View>
 
-            {/* Compact Status Pill: Offline Ready · Live Temp · AQI */}
+            {/* 1-Tap Inline Park Switcher right at the Wooden Kiosk */}
+            {kioskParkPicker && (
+              <ScrollView
+                horizontal
+                showsHorizontalScrollIndicator={false}
+                contentContainerStyle={{ gap: 7, paddingVertical: 2 }}
+              >
+                {parks.map((p) => {
+                  const on = p.park_id === activePark.park_id;
+                  return (
+                    <Pressable
+                      key={p.park_id}
+                      accessibilityRole="button"
+                      onPress={() => {
+                        playSfx("tap");
+                        chooseActivePark(p.park_id);
+                        setParkFilter(p.park_id);
+                        setKioskParkPicker(false);
+                      }}
+                      style={{
+                        backgroundColor: on ? gold : "#1a3326eb",
+                        borderRadius: 18,
+                        paddingHorizontal: 12,
+                        minHeight: 36,
+                        justifyContent: "center",
+                        borderWidth: 1,
+                        borderColor: on ? gold : "#ffffff30",
+                      }}
+                    >
+                      <Text
+                        style={{
+                          fontFamily: ui,
+                          fontSize: 11.5,
+                          color: on ? pine : cream,
+                        }}
+                      >
+                        {shortParkName(p.name)} ({p.trail_count})
+                      </Text>
+                    </Pressable>
+                  );
+                })}
+              </ScrollView>
+            )}
+
+            {/* Compact Hiker Status Pill: Offline Ready · Live Temp · AQI */}
             <View
               style={{
                 alignSelf: "center",
@@ -1036,9 +1141,11 @@ export function TrailheadKioskScreen({
                 borderColor: "#ffffff22",
               }}
             >
-              <Text style={{ fontFamily: ui, fontSize: 11, color: cream }}>
-                {packs.length > 0 ? `● ${packs.length} Offline Ready` : "● Live PostGIS"}
-                {weather ? ` · ${weather.tempF}°F ${weather.summary}` : ""}
+              <Text style={{ fontFamily: ui, fontSize: 11.5, color: cream }}>
+                {packs.length > 0 ? `● ${packs.length} Offline Ready · ` : "● "}
+                {weather
+                  ? `${weather.tempF}°F ${weather.summary}`
+                  : `${activePark.trail_count} Surveyed Trails`}
                 {weather?.usAqi != null ? ` · AQI ${weather.usAqi}` : ""}
               </Text>
             </View>
@@ -1075,8 +1182,15 @@ export function TrailheadKioskScreen({
               accessibilityLabel="Expand interactive map"
               onPress={() => {
                 playSfx("tap");
+                setParkFilter(activePark.park_id);
                 setMode("map");
                 setSnap("mid");
+                setFlyTarget({
+                  lng: activePark.center_lng,
+                  lat: activePark.center_lat,
+                  zoom: 11,
+                  nonce: Date.now(),
+                });
               }}
               style={{
                 height: 186,
@@ -1160,21 +1274,35 @@ export function TrailheadKioskScreen({
                       )}
                     </View>
                     <Text style={[s.small, { fontSize: 10.5 }]}>
-                      {t.distance_mi.toFixed(1)} mi · ↑{t.elevation_gain_ft} ft
+                      {t.distance_mi.toFixed(1)} mi · ↑{" "}
+                      {t.elevation_gain_ft.toLocaleString()} ft
                     </Text>
                   </Pressable>
                 ))}
                 <Pressable
                   accessibilityRole="button"
+                  accessibilityLabel="Record New Trail"
                   onPress={() => {
                     playSfx("tap");
                     setCustomName("");
                     setMode("record");
                     setSnap("mid");
                   }}
+                  style={({ pressed }) => ({
+                    marginTop: 2,
+                    minHeight: 40,
+                    borderRadius: 10,
+                    backgroundColor: "#efe7d8",
+                    flexDirection: "row",
+                    alignItems: "center",
+                    justifyContent: "center",
+                    gap: 5,
+                    opacity: pressed ? 0.7 : 1,
+                  })}
                 >
-                  <Text style={{ fontFamily: ui, fontSize: 11.5, color: sienna }}>
-                    + Record New Trail
+                  <Plus size={14} color={sienna} />
+                  <Text style={{ fontFamily: ui, fontSize: 12, color: sienna }}>
+                    Record New Trail
                   </Text>
                 </Pressable>
               </View>
@@ -1213,16 +1341,30 @@ export function TrailheadKioskScreen({
             </View>
           </View>
 
-          {/* Primary Bottom CTA */}
-          <View style={{ gap: 9 }}>
+          {/* Primary Bottom CTAs: Preview Nearest Trail (Gold) + Full 675-Trail Explorer */}
+          <View style={{ gap: 8 }}>
+            <Button
+              name={`Preview ${title(primaryKioskTrail)}`}
+              icon={<Navigation size={17} color={pine} />}
+              color={gold}
+              on={() => void selectTrailOnMap(primaryKioskTrail.id)}
+            />
             <Button
               name={`Explore All ${parks.reduce((acc, p) => acc + p.trail_count, 0)} Real Trails`}
-              icon={<Compass size={18} color={pine} />}
-              color={gold}
+              icon={<Compass size={17} color={cream} />}
+              color={pine}
+              style={{ borderWidth: 1, borderColor: "#ffffff26" }}
               on={() => {
                 playSfx("tap");
+                setParkFilter(activePark.park_id);
                 setMode("map");
                 setSnap("mid");
+                setFlyTarget({
+                  lng: activePark.center_lng,
+                  lat: activePark.center_lat,
+                  zoom: 11,
+                  nonce: Date.now(),
+                });
               }}
             />
           </View>
@@ -1234,17 +1376,26 @@ export function TrailheadKioskScreen({
   // === FULL-SCREEN APPLE-MAPS EXPLORER / TRAIL PREVIEW / LIVE HIKE / OFFLINE ===
   const sheetHeight =
     snap === "peek"
-      ? 144
+      ? 148
       : snap === "mid"
         ? Math.min(365, Math.round(winHeight * 0.43))
-        : Math.round(winHeight * 0.82);
+        : Math.min(winHeight - 104, Math.round(winHeight * 0.78));
 
   const cycleSnap = () => {
     playSfx("tap");
     setSnap((cur) =>
-      cur === "peek" ? "mid" : cur === "mid" ? "expanded" : "peek",
+      cur === "expanded" ? "mid" : cur === "mid" ? "expanded" : "mid",
     );
   };
+
+  const mapBottomInset =
+    mode === "live"
+      ? hudExpanded
+        ? 410
+        : isWebPreview
+          ? 328
+          : 268
+      : sheetHeight + 10;
 
   const estMin = selected
     ? estimateHikeMinutes(selected.distance_mi, selected.elevation_gain_ft)
@@ -1298,13 +1449,7 @@ export function TrailheadKioskScreen({
         recenterNonce={recenterNonce}
         fitNonce={fitNonce}
         flyTarget={flyTarget}
-        bottomInset={
-          mode === "live"
-            ? hudExpanded
-              ? 400
-              : 295
-            : sheetHeight + 24
-        }
+        bottomInset={mapBottomInset}
       />
 
       {/* TOP FLOATING CONTROLS */}
@@ -1369,8 +1514,9 @@ export function TrailheadKioskScreen({
             )
           )}
 
-          {/* RIGHT MAP BUTTON STACK */}
-          <View style={{ gap: 8, alignItems: "center" }}>
+          {/* RIGHT MAP BUTTON STACK (auto-hidden when sheet is expanded so Map ▼ is NEVER occluded!) */}
+          {(mode === "live" || snap !== "expanded") && (
+            <View style={{ gap: 8, alignItems: "center" }}>
             <Pressable
               accessibilityRole="button"
               accessibilityLabel="Switch map layer"
@@ -1457,7 +1603,8 @@ export function TrailheadKioskScreen({
                 )}
               </Pressable>
             )}
-          </View>
+            </View>
+          )}
         </View>
 
         {/* EXPANDABLE WEATHER + AQI + UV POPOVER */}
@@ -1667,47 +1814,91 @@ export function TrailheadKioskScreen({
             overflow: "hidden",
           }}
         >
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel="Resize trail sheet"
-            onPress={cycleSnap}
+          <View
+            {...sheetDrag.panHandlers}
             style={{
-              paddingTop: 10,
-              paddingBottom: 8,
-              paddingHorizontal: 20,
-              alignItems: "center",
+              ...(Platform.OS === "web"
+                ? ({ userSelect: "none", touchAction: "none" } as Record<string, string>)
+                : {}),
               borderBottomWidth: 1,
               borderColor: "#1a332612",
             }}
           >
-            <View
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Resize trail sheet"
+              onPress={cycleSnap}
               style={{
-                width: 44,
-                height: 4,
-                borderRadius: 4,
-                backgroundColor: "#b8bca9",
-                marginBottom: 6,
+                paddingTop: 10,
+                paddingBottom: 9,
+                paddingHorizontal: 18,
+                alignItems: "center",
               }}
-            />
-            <View style={[s.between, { width: "100%" }]}>
-              <Text style={s.kicker}>
-                {mode === "offline"
-                  ? `OFFLINE MAPS · ${packs.length} SAVED`
-                  : mode === "record"
-                    ? "RECORD PERSONAL TRAIL"
-                    : mode === "preview" && selected
-                      ? "TRAIL PREVIEW"
-                      : `${displayedTrails.length} TRAILS IN VIEW`}
-              </Text>
-              <Text style={[s.small, { fontSize: 11, color: pine }]}>
-                {snap === "peek"
-                  ? "Expand ▲"
-                  : snap === "mid"
-                    ? "Full ▲"
-                    : "Map ▼"}
-              </Text>
-            </View>
-          </Pressable>
+            >
+              <View
+                style={{
+                  width: 44,
+                  height: 4,
+                  borderRadius: 4,
+                  backgroundColor: "#b8bca9",
+                  marginBottom: 7,
+                }}
+              />
+              <View style={[s.between, { width: "100%" }]}>
+                <Text style={s.kicker}>
+                  {mode === "offline"
+                    ? `OFFLINE MAPS · ${packs.length} SAVED`
+                    : mode === "record"
+                      ? "RECORD PERSONAL TRAIL"
+                      : mode === "preview" && selected
+                        ? "TRAIL PREVIEW"
+                        : `${displayedTrails.length} TRAILS IN VIEW`}
+                </Text>
+                <View style={[s.row, { gap: 8 }]}>
+                  {mode === "map" && (
+                    <Pressable
+                      accessibilityRole="button"
+                      accessibilityLabel="Record personal trail"
+                      onPress={(e) => {
+                        e.stopPropagation?.();
+                        playSfx("tap");
+                        setCustomName("");
+                        setMode("record");
+                        setSnap("mid");
+                      }}
+                      style={{
+                        backgroundColor: "#efe7d8",
+                        borderRadius: 14,
+                        paddingHorizontal: 10,
+                        minHeight: 30,
+                        flexDirection: "row",
+                        alignItems: "center",
+                        gap: 4,
+                      }}
+                    >
+                      <Plus size={13} color={sienna} />
+                      <Text style={{ fontFamily: ui, fontSize: 11, color: sienna }}>
+                        Record
+                      </Text>
+                    </Pressable>
+                  )}
+                  <View
+                    style={{
+                      backgroundColor: "#e8e3d6",
+                      borderRadius: 14,
+                      paddingHorizontal: 10,
+                      minHeight: 30,
+                      justifyContent: "center",
+                    }}
+                  >
+                    <Text style={[s.small, { fontSize: 11, color: pine }]}>
+                      {snap === "expanded" ? "Map ▼" : "Full ▲"}
+                    </Text>
+                  </View>
+                </View>
+              </View>
+            </Pressable>
+          </View>
 
           <ScrollView
             keyboardShouldPersistTaps="handled"
@@ -1905,9 +2096,9 @@ export function TrailheadKioskScreen({
                 <Stats
                   items={[
                     ["Distance", selected.distance_mi.toFixed(1) + " mi"],
-                    ["Elev Gain", "+" + selected.elevation_gain_ft + " ft"],
+                    ["Elev Gain", formatGain(selected.elevation_gain_ft)],
                     ["Est. Time", `${Math.floor(estMin / 60)}h ${estMin % 60}m`],
-                    ["Difficulty", selected.difficulty],
+                    ["Difficulty", formatDifficulty(selected.difficulty)],
                   ]}
                 />
 
@@ -2035,8 +2226,18 @@ export function TrailheadKioskScreen({
                 <View style={s.box}>
                   <View style={s.between}>
                     <Text style={s.label}>Recent Trail Conditions</Text>
-                    <Pressable onPress={() => setReportOpen((v) => !v)}>
-                      <Text style={[s.small, { color: sienna }]}>
+                    <Pressable
+                      accessibilityRole="button"
+                      onPress={() => setReportOpen((v) => !v)}
+                      style={{
+                        minHeight: 38,
+                        paddingHorizontal: 13,
+                        borderRadius: 19,
+                        backgroundColor: "#f2e8df",
+                        justifyContent: "center",
+                      }}
+                    >
+                      <Text style={[s.small, { color: sienna, fontSize: 12.5 }]}>
                         {reportOpen ? "Cancel" : "+ Report"}
                       </Text>
                     </Pressable>
@@ -2085,16 +2286,39 @@ export function TrailheadKioskScreen({
             ) : (
               /* EXPLORE / SEARCH / FILTER 675 REAL TRAILS */
               <>
-                <View style={[s.box, s.row, { paddingVertical: 8 }]}>
+                <View style={[s.box, s.row, { paddingVertical: 8, paddingHorizontal: 12 }]}>
                   <Search size={17} color={pine} />
                   <TextInput
                     accessibilityLabel="Search trails, parks, or cities"
                     value={query}
                     onChangeText={setQuery}
-                    style={[s.label, { flex: 1, paddingVertical: 4 }]}
-                    placeholder="Search trails, parks, or cities (e.g. Cuyahoga, Malibu)..."
+                    style={[
+                      s.label,
+                      { flex: 1, paddingVertical: 5 },
+                      Platform.OS === "web"
+                        ? ({ outlineStyle: "none" } as Record<string, string>)
+                        : {},
+                    ]}
+                    placeholder="Search all 675 trails (e.g. Cuyahoga, Malibu)..."
                     placeholderTextColor="#616d64"
                   />
+                  {query.length > 0 && (
+                    <Pressable
+                      accessibilityRole="button"
+                      accessibilityLabel="Clear search"
+                      onPress={() => setQuery("")}
+                      style={{
+                        width: 30,
+                        height: 30,
+                        borderRadius: 15,
+                        backgroundColor: "#e8e3d6",
+                        alignItems: "center",
+                        justifyContent: "center",
+                      }}
+                    >
+                      <X size={15} color={pine} />
+                    </Pressable>
+                  )}
                 </View>
 
                 {/* Quick Park Jump Chips */}
@@ -2104,22 +2328,33 @@ export function TrailheadKioskScreen({
                   contentContainerStyle={{ gap: 7 }}
                 >
                   {[
-                    { id: "all", label: "All Areas" },
+                    { id: "all", label: "All Parks" },
                     ...parks.map((p) => ({
                       id: p.park_id,
-                      label: p.name.split(" &")[0].replace(" National Forest", " NF"),
+                      label: shortParkName(p.name),
                     })),
                   ].map((chip) => {
-                    const on = parkFilter === chip.id;
+                    const isGlobalSearch = query.trim().length > 0;
+                    const on = isGlobalSearch
+                      ? chip.id === "all"
+                      : parkFilter === chip.id;
                     return (
                       <Pressable
                         key={chip.id}
                         accessibilityRole="button"
                         onPress={() => {
                           playSfx("tap");
+                          setQuery("");
                           setParkFilter(chip.id);
                           setSelected(null);
-                          if (chip.id !== "all") {
+                          if (chip.id === "all") {
+                            setFlyTarget({
+                              lng: -98.5,
+                              lat: 38.2,
+                              zoom: 4,
+                              nonce: Date.now(),
+                            });
+                          } else {
                             chooseActivePark(chip.id);
                             const found = parks.find((p) => p.park_id === chip.id);
                             if (found) {
@@ -2136,15 +2371,17 @@ export function TrailheadKioskScreen({
                           s.pill,
                           {
                             backgroundColor: on ? pine : "#e8e3d6",
-                            paddingVertical: 7,
-                            paddingHorizontal: 12,
+                            paddingVertical: 8,
+                            paddingHorizontal: 13,
+                            minHeight: 36,
+                            justifyContent: "center",
                           },
                         ]}
                       >
                         <Text
                           style={[
                             s.small,
-                            { color: on ? cream : pine, fontSize: 11.5 },
+                            { color: on ? cream : pine, fontSize: 12 },
                           ]}
                         >
                           {chip.label}

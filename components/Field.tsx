@@ -135,6 +135,51 @@ export function Stats({ items }: { items: [string, string][] }) {
     </View>
   );
 }
+export function formatGain(ft: number): string {
+  return `+${Math.round(ft).toLocaleString()} ft`;
+}
+
+export function formatDifficulty(d?: string | null): string {
+  const clean = (d ?? "moderate").trim();
+  if (!clean) return "Moderate";
+  return clean.charAt(0).toUpperCase() + clean.slice(1).toLowerCase();
+}
+
+export function shortParkName(name?: string | null): string {
+  if (!name) return "";
+  const lower = name.toLowerCase();
+  if (lower.includes("angeles")) return "Angeles NF";
+  if (lower.includes("santa monica")) return "Santa Monica";
+  if (lower.includes("san bernardino")) return "San Bernardino";
+  if (lower.includes("cuyahoga")) return "Cuyahoga Valley";
+  if (lower.includes("joshua")) return "Joshua Tree";
+  if (lower.includes("cleveland")) return "Cleveland";
+  return name.split(" &")[0].replace(" National Forest", " NF").replace(" National Park", " NP");
+}
+
+// Semantic rock/mineral sprite mapper across all 9 photorealistic cells in assets/rocks.png:
+// 0: Banded Gneiss | 1: Granite | 2: Mica Schist
+// 3: Conglomerate  | 4: Sandstone | 5: Dark Shale/Gabbro/Basalt
+// 6: White Quartz/Anorthosite/Feldspar | 7: Red Jasper/Ironstone | 8: Greenstone/Diorite/Limestone
+function rockSpriteIndex(name: string): number {
+  const exact = rockNames.indexOf(name);
+  if (exact >= 0) return exact;
+  const n = name.toLowerCase();
+  if (/(gneiss|migmatite|banded)/.test(n)) return 0;
+  if (/(granite|granodiorite|monzogranite|pegmatite|syenite)/.test(n)) return 1;
+  if (/(schist|mica|phyllite|muscovite|pyrite|talc)/.test(n)) return 2;
+  if (/(conglomerate|breccia|pebble|moraine|gravel|alluvium|cobble)/.test(n)) return 3;
+  if (/(sandstone|arkose|siltstone|calcite|dolomite|travertine|tuff)/.test(n)) return 4;
+  if (/(shale|slate|gabbro|basalt|obsidian|coal|mudstone|hornblende|biotite)/.test(n)) return 5;
+  if (/(quartz|crystal|gypsum|marble|alabaster)/.test(n)) return 6;
+  if (/(jasper|iron|hematite|red|ochre|garnet|ferruginous|siderite|rhyolite)/.test(n)) return 7;
+  if (/(anorthosite|feldspar|greenstone|serpentine|diorite|tonalite|andesite|limestone|chert|epidote|jade|dolostone)/.test(n)) return 8;
+  // Deterministic spread fallback so distinct uncommon minerals don't collide on cell 0
+  let hash = 0;
+  for (let i = 0; i < n.length; i++) hash = (hash * 31 + n.charCodeAt(i)) | 0;
+  return Math.abs(hash) % 9;
+}
+
 export function Mineral({
   name,
   size = 44,
@@ -144,7 +189,7 @@ export function Mineral({
   size?: number;
   photoUri?: string;
 }) {
-  const i = Math.max(0, rockNames.indexOf(name));
+  const i = rockSpriteIndex(name);
   return (
     <View
       style={{

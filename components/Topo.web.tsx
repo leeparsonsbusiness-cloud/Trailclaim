@@ -1,9 +1,17 @@
-import { useEffect, useMemo, useRef } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { View, Text } from "react-native";
-import Svg, { Polyline as SvgPolyline, Polygon, Circle } from "react-native-svg";
+import Svg, {
+  Defs,
+  LinearGradient as SvgGradient,
+  Stop,
+  Path,
+  Line,
+  Circle,
+} from "react-native-svg";
 import type { Map as LeafletMap, TileLayer, LayerGroup } from "leaflet";
 import { pine, gold, sienna, cream, ui } from "../theme/tokens";
 import { Point, gpsRoute, route, segment } from "../data/hikes";
+import { shortParkName } from "./Field";
 import type { ParkCluster, Trail } from "../types/schema";
 import {
   USGS_SATELLITE_TILES,
@@ -23,11 +31,53 @@ function ensureLeafletCss() {
   document.head.appendChild(link);
 
   const style = document.createElement("style");
-  style.textContent = `.leaflet-container { width: 100%; height: 100%; background: #dce2d5; font-family: inherit; }`;
+  style.textContent = `
+    .leaflet-container { width: 100%; height: 100%; background: #dce2d5; font-family: inherit; }
+    .tc-cluster-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      background: #1A3326;
+      color: #F5F0E6;
+      border: 2px solid #D4A024;
+      border-radius: 20px;
+      padding: 5px 11px;
+      font-size: 11px;
+      font-weight: 700;
+      white-space: nowrap;
+      box-shadow: 0 4px 14px rgba(10, 24, 18, 0.35);
+      cursor: pointer;
+      transform: translate(-50%, -50%);
+    }
+    .tc-cluster-count {
+      background: #D4A024;
+      color: #1A3326;
+      border-radius: 10px;
+      padding: 1px 6px;
+      font-size: 10px;
+      font-weight: 800;
+    }
+  `;
   document.head.appendChild(style);
 }
 
 const toLatLng = ([lng, lat]: Point): [number, number] => [lat, lng];
+
+function smoothPath(pts: number[][]): string {
+  if (!pts.length) return "";
+  if (pts.length === 1) return `M${pts[0][0].toFixed(1)},${pts[0][1].toFixed(1)}`;
+  let d = `M${pts[0][0].toFixed(1)},${pts[0][1].toFixed(1)}`;
+  for (let i = 1; i < pts.length; i++) {
+    const prev = pts[i - 1];
+    const curr = pts[i];
+    const midX = (prev[0] + curr[0]) / 2;
+    const midY = (prev[1] + curr[1]) / 2;
+    d += ` Q${prev[0].toFixed(1)},${prev[1].toFixed(1)} ${midX.toFixed(1)},${midY.toFixed(1)}`;
+  }
+  const last = pts[pts.length - 1];
+  d += ` L${last[0].toFixed(1)},${last[1].toFixed(1)}`;
+  return d;
+}
 
 export interface TerritoryTrackItem {
   id: string;
@@ -86,6 +136,7 @@ export function Topo({
   const overlaysRef = useRef<LayerGroup | null>(null);
   const onRegionRef = useRef(onRegionChange);
   onRegionRef.current = onRegionChange;
+  const [zoomVer, setZoomVer] = useState(0);
 
   useEffect(() => {
     ensureLeafletCss();
@@ -110,6 +161,7 @@ export function Topo({
       mapRef.current = map;
 
       let debounce: number | undefined;
+      map.on("zoomend", () => setZoomVer((v) => v + 1));
       map.on("moveend", () => {
         if (!onRegionRef.current) return;
         window.clearTimeout(debounce);
@@ -119,7 +171,7 @@ export function Topo({
             [b.getWest(), b.getSouth(), b.getEast(), b.getNorth()],
             map.getZoom(),
           );
-        }, 320);
+        }, 300);
       });
 
       const pts = trail
@@ -136,13 +188,13 @@ export function Topo({
 
       if (pts.length) {
         map.fitBounds(L.latLngBounds(pts.map(toLatLng)), {
-          paddingTopLeft: [28, full ? 76 : 18],
-          paddingBottomRight: [28, full ? Math.min(320, bottomInset) : 18],
-          maxZoom: 14,
+          paddingTopLeft: [28, full ? 76 : 16],
+          paddingBottomRight: [28, full ? Math.min(340, bottomInset) : 44],
+          maxZoom: 13,
           animate: false,
         });
       } else {
-        map.setView([34.24, -118.12], 10);
+        map.setView([34.24, -118.12], 11);
       }
     }
 
@@ -176,7 +228,7 @@ export function Topo({
     tileRef.current.bringToBack();
   }, [layer]);
 
-  // Redraw clickable pins, park clusters, territory gold webs, and active route
+  // Redraw clickable pins, labeled park cluster pills, territory gold webs, and active route
   useEffect(() => {
     const map = mapRef.current;
     const group = overlaysRef.current;
@@ -199,16 +251,13 @@ export function Topo({
 
     if (showClusters && parkClusters) {
       for (const p of parkClusters) {
-        const marker = L.circleMarker([p.center_lat, p.center_lng], {
-          radius: 15,
-          color: gold,
-          weight: 2.5,
-          fillColor: pine,
-          fillOpacity: 0.94,
-        }).bindTooltip(`${p.name} (${p.trail_count} trails)`, {
-          direction: "top",
-          offset: [0, -10],
+        const label = shortParkName(p.name);
+        const icon = L.divIcon({
+          className: "",
+          html: `<div class="tc-cluster-pill"><span>${label}</span><span class="tc-cluster-count">${p.trail_count}</span></div>`,
+          iconSize: [0, 0],
         });
+        const marker = L.marker([p.center_lat, p.center_lng], { icon });
         if (onSelectPark) marker.on("click", () => onSelectPark(p));
         marker.addTo(group);
       }
@@ -269,7 +318,9 @@ export function Topo({
           fillOpacity: 1,
         })
           .bindTooltip(
-            trail.is_summit ? `Summit (+${trail.elevation_gain_ft} ft)` : "End",
+            trail.is_summit
+              ? `Summit (+${trail.elevation_gain_ft.toLocaleString()} ft)`
+              : "End",
             { direction: "top", offset: [0, -8] },
           )
           .addTo(group);
@@ -316,6 +367,7 @@ export function Topo({
     userCoord,
     onSelectTrail,
     onSelectPark,
+    zoomVer,
   ]);
 
   // Recenter on user GPS dead-center above bottom sheet
@@ -355,7 +407,7 @@ export function Topo({
     if (pts.length) {
       map.fitBounds(L.latLngBounds(pts.map(toLatLng)), {
         paddingTopLeft: [28, 76],
-        paddingBottomRight: [28, Math.min(320, bottomInset)],
+        paddingBottomRight: [28, Math.min(340, bottomInset)],
         maxZoom: 14,
         animate: true,
       });
@@ -366,8 +418,22 @@ export function Topo({
   useEffect(() => {
     const map = mapRef.current;
     if (!map || !flyTarget) return;
-    map.setView([flyTarget.lat, flyTarget.lng], flyTarget.zoom, { animate: true });
-  }, [flyTarget]);
+    const L = require("leaflet") as typeof import("leaflet");
+    const dLat = flyTarget.zoom <= 9 ? 1.8 : flyTarget.zoom <= 10.5 ? 0.18 : 0.06;
+    const dLng = dLat / Math.max(0.25, Math.cos((flyTarget.lat * Math.PI) / 180));
+    map.fitBounds(
+      L.latLngBounds([
+        [flyTarget.lat - dLat, flyTarget.lng - dLng],
+        [flyTarget.lat + dLat, flyTarget.lng + dLng],
+      ]),
+      {
+        paddingTopLeft: [24, 78],
+        paddingBottomRight: [24, Math.min(340, bottomInset)],
+        maxZoom: flyTarget.zoom,
+        animate: true,
+      },
+    );
+  }, [flyTarget, bottomInset]);
 
   useEffect(() => {
     return () => {
@@ -392,10 +458,10 @@ export function Topo({
         style={{
           position: "absolute",
           left: 10,
-          bottom: full ? Math.max(8, bottomInset - 16) : 6,
+          bottom: full ? Math.max(8, bottomInset + 6) : 6,
           zIndex: 450,
           pointerEvents: "none",
-          background: "rgba(245, 240, 230, 0.86)",
+          background: "rgba(245, 240, 230, 0.88)",
           color: "#1A3326",
           fontSize: 9,
           padding: "2px 6px",
@@ -428,7 +494,7 @@ export function Profile({
       const span = Math.max(40, maxE - minE);
       return realElev.map((e, i) => [
         (300 * i) / Math.max(1, realElev.length - 1),
-        54 - ((e - minE) / span) * 44,
+        60 - ((e - minE) / span) * 48,
       ]);
     }
     return route(trail).map(([x, y], i, points) => [
@@ -439,7 +505,8 @@ export function Profile({
     ]);
   }, [realElev, trail]);
 
-  const data = pts.map((a) => a.join(",")).join(" ");
+  const strokeD = smoothPath(pts);
+  const fillD = pts.length ? `${strokeD} L300,70 L0,70 Z` : "";
   const clamped =
     progress !== undefined ? Math.min(1, Math.max(0, progress)) : undefined;
   const dotIdx =
@@ -453,22 +520,50 @@ export function Profile({
     : trail.summit_elevation_ft ?? null;
 
   return (
-    <View style={{ gap: 4 }}>
+    <View style={{ gap: 6 }}>
       <Svg
         width="100%"
-        height={64}
-        viewBox="0 0 300 64"
+        height={72}
+        viewBox="0 0 300 72"
         preserveAspectRatio="none"
       >
-        <Polygon points={"0,64 " + data + " 300,64"} fill="#d4a02440" />
-        <SvgPolyline points={data} stroke={gold} fill="none" strokeWidth={2.4} />
+        <Defs>
+          <SvgGradient id="elevFill" x1="0" y1="0" x2="0" y2="1">
+            <Stop offset="0%" stopColor={gold} stopOpacity={0.42} />
+            <Stop offset="100%" stopColor={gold} stopOpacity={0.04} />
+          </SvgGradient>
+        </Defs>
+        {[18, 40, 62].map((y) => (
+          <Line
+            key={y}
+            x1="0"
+            y1={y}
+            x2="300"
+            y2={y}
+            stroke="#1a3326"
+            strokeOpacity={0.08}
+            strokeDasharray="3 4"
+            strokeWidth={1}
+          />
+        ))}
+        {!!fillD && <Path d={fillD} fill="url(#elevFill)" />}
+        {!!strokeD && (
+          <Path
+            d={strokeD}
+            stroke={gold}
+            fill="none"
+            strokeWidth={2.5}
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          />
+        )}
         {dot && (
           <>
-            <Circle cx={dot[0]} cy={dot[1]} r={6.5} fill="#d4a02455" />
+            <Circle cx={dot[0]} cy={dot[1]} r={7} fill="#d4a02448" />
             <Circle
               cx={dot[0]}
               cy={dot[1]}
-              r={3.5}
+              r={3.8}
               fill={gold}
               stroke={pine}
               strokeWidth={1.6}

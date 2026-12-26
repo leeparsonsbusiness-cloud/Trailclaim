@@ -221,10 +221,12 @@ function ProfileScreen(p: Props) {
         </Pressable>
         <View style={{ flex: 1, gap: 2 }}>
           <Text style={s.title}>
-            {profile?.display_name || user?.email?.split("@")[0] || "Hiker"}
+            {profile?.display_name || user?.user_metadata?.display_name || "Loading..."}
           </Text>
           <Text style={s.small}>
-            @{profile?.handle ?? "hiker"} · Tap photo to change
+            {profile?.handle
+              ? `@${profile.handle} · Tap photo to change`
+              : "Syncing your profile..."}
           </Text>
         </View>
       </View>

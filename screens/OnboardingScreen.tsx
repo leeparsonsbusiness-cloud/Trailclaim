@@ -11,23 +11,33 @@ import {
   KeyboardAvoidingView,
   useWindowDimensions,
 } from "react-native";
+import ArrowLeft from "lucide-react-native/icons/arrow-left";
 import ArrowRight from "lucide-react-native/icons/arrow-right";
 import Check from "lucide-react-native/icons/check";
 import CloudSun from "lucide-react-native/icons/cloud-sun";
+import Compass from "lucide-react-native/icons/compass";
+import Gem from "lucide-react-native/icons/gem";
+import MapPin from "lucide-react-native/icons/map-pin";
+import Users from "lucide-react-native/icons/users";
 import X from "lucide-react-native/icons/x";
 import { LinearGradient } from "expo-linear-gradient";
 import { Brand } from "../components/Brand";
-import { s, Button } from "../components/Field";
+import { Scene } from "../components/Scene";
+import { s, Button, shortParkName } from "../components/Field";
 import { pine, gold, cream, sienna, serif, ui } from "../theme/tokens";
 import { biomes, findBiome, type Biome } from "../data/biomes";
+import type { ParkCluster } from "../types/schema";
 import { useAuth } from "../services/supabase/AuthContext";
 import { playSfx } from "../services/audio/soundscape";
 
+const webNoOutline =
+  Platform.OS === "web" ? ({ outlineStyle: "none" } as Record<string, string>) : {};
+
 export function AuthOnboardingGate() {
   const { signIn, signUp, signInWithApple, resetPassword } = useAuth();
+  const [step, setStep] = useState<"welcome" | "auth">("welcome");
   const [mode, setMode] = useState<"signup" | "signin" | "reset">("signup");
   const [name, setName] = useState("");
-  const [handle, setHandle] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [busy, setBusy] = useState(false);
@@ -64,7 +74,7 @@ export function AuthOnboardingGate() {
           setError("Enter your name so friends can find you.");
           return;
         }
-        const res = await signUp(email, password, name, handle);
+        const res = await signUp(email, password, name);
         if (res.error) setError(res.error);
         else if (res.needsConfirmation) {
           setNotice("Account created! Check your email to confirm, then sign in.");
@@ -90,14 +100,172 @@ export function AuthOnboardingGate() {
     }
   }
 
+  // === CINEMATIC STEP 1 WELCOME — FULL-BLEED LIVING MOUNTAIN WORLD ===
+  if (step === "welcome") {
+    return (
+      <View style={{ flex: 1, backgroundColor: pine }}>
+        <Scene
+          biome={biomes[0]}
+          atmosphere="clear"
+          daylight="day"
+          claimPct={28}
+        />
+        <LinearGradient
+          colors={["#091b148c", "#0a1c1500", "#081710d9", "#081710f5"]}
+          locations={[0, 0.36, 0.72, 1]}
+          style={StyleSheet.absoluteFill}
+        />
+
+        <View
+          style={{
+            flex: 1,
+            justifyContent: "space-between",
+            paddingHorizontal: 22,
+            paddingTop: 42,
+            paddingBottom: 30,
+          }}
+        >
+          <View style={{ alignItems: "center", gap: 10 }}>
+            <Brand small />
+            <Text
+              style={{
+                fontFamily: serif,
+                fontSize: 34,
+                color: cream,
+                textAlign: "center",
+                letterSpacing: -1,
+                marginTop: 6,
+                textShadowColor: "#00000055",
+                textShadowRadius: 12,
+              }}
+            >
+              Claim real trails.
+            </Text>
+          </View>
+
+          <View style={{ gap: 16 }}>
+            <View
+              style={{
+                backgroundColor: "#142a1fd4",
+                borderRadius: 20,
+                padding: 15,
+                gap: 9,
+                borderWidth: 1,
+                borderColor: "#ffffff24",
+              }}
+            >
+              {[
+                {
+                  Icon: Compass,
+                  text: "675 surveyed trails with offline USGS topo maps",
+                },
+                {
+                  Icon: Gem,
+                  text: "Real local bedrock rock hunts & AI rock scanner",
+                },
+                {
+                  Icon: Users,
+                  text: "Share trails, live messages & meetups with friends",
+                },
+              ].map(({ Icon, text }) => (
+                <View key={text} style={[s.row, { gap: 10 }]}>
+                  <Icon size={16} color={gold} />
+                  <Text
+                    style={{
+                      fontFamily: ui,
+                      fontSize: 13,
+                      color: cream,
+                      flex: 1,
+                    }}
+                  >
+                    {text}
+                  </Text>
+                </View>
+              ))}
+            </View>
+
+            <View style={{ gap: 10 }}>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Get Started"
+                onPress={() => {
+                  playSfx("tap");
+                  setMode("signup");
+                  setError("");
+                  setNotice("");
+                  setStep("auth");
+                }}
+                style={({ pressed }) => ({
+                  backgroundColor: gold,
+                  minHeight: 54,
+                  borderRadius: 28,
+                  flexDirection: "row",
+                  alignItems: "center",
+                  justifyContent: "center",
+                  gap: 8,
+                  opacity: pressed ? 0.85 : 1,
+                  boxShadow: "0 8px 24px #0006",
+                })}
+              >
+                <Text style={{ fontFamily: ui, fontSize: 16, color: pine }}>
+                  Get Started
+                </Text>
+                <ArrowRight size={19} color={pine} />
+              </Pressable>
+
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Sign in instead"
+                onPress={() => {
+                  playSfx("tap");
+                  setMode("signin");
+                  setError("");
+                  setNotice("");
+                  setStep("auth");
+                }}
+                style={({ pressed }) => ({
+                  backgroundColor: "#1a3326d9",
+                  minHeight: 48,
+                  borderRadius: 26,
+                  alignItems: "center",
+                  justifyContent: "center",
+                  borderWidth: 1,
+                  borderColor: "#ffffff33",
+                  opacity: pressed ? 0.8 : 1,
+                })}
+              >
+                <Text style={{ fontFamily: ui, fontSize: 14.5, color: cream }}>
+                  Sign in instead
+                </Text>
+              </Pressable>
+            </View>
+
+            <Text
+              style={{
+                fontFamily: ui,
+                fontSize: 11.5,
+                color: "#cfd8cf",
+                textAlign: "center",
+              }}
+            >
+              100% Free · Honest 0% start · Real GPS only
+            </Text>
+          </View>
+        </View>
+      </View>
+    );
+  }
+
+  // === FOCUSED 3-FIELD AUTH SHEET ===
   return (
     <View style={{ flex: 1, backgroundColor: pine }}>
       <Image
         source={require("../assets/home-sierra.jpg")}
+        resizeMode="cover"
         style={StyleSheet.absoluteFill}
       />
       <LinearGradient
-        colors={["#091d1466", "#0d261c99", "#132a1fe8"]}
+        colors={["#091d1499", "#0d261cb8", "#0c2017f2"]}
         style={StyleSheet.absoluteFill}
       />
       <KeyboardAvoidingView
@@ -109,38 +277,35 @@ export function AuthOnboardingGate() {
           contentContainerStyle={{
             flexGrow: 1,
             justifyContent: "space-between",
-            paddingHorizontal: 22,
-            paddingTop: 34,
+            paddingHorizontal: 20,
+            paddingTop: 22,
             paddingBottom: 28,
-            gap: 20,
+            gap: 18,
           }}
         >
-          <View style={{ alignItems: "center", gap: 10 }}>
+          <View style={s.between}>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Back to welcome"
+              onPress={() => {
+                playSfx("tap");
+                setStep("welcome");
+              }}
+              style={{
+                backgroundColor: "#1a3326e0",
+                width: 44,
+                height: 44,
+                borderRadius: 22,
+                alignItems: "center",
+                justifyContent: "center",
+                borderWidth: 1,
+                borderColor: "#ffffff28",
+              }}
+            >
+              <ArrowLeft size={20} color={cream} />
+            </Pressable>
             <Brand small />
-            <Text
-              style={{
-                fontFamily: serif,
-                fontSize: 30,
-                color: cream,
-                textAlign: "center",
-                letterSpacing: -0.9,
-                marginTop: 8,
-              }}
-            >
-              Claim real trails.
-            </Text>
-            <Text
-              style={{
-                fontFamily: ui,
-                fontSize: 14,
-                color: "#d4ddd4",
-                textAlign: "center",
-                lineHeight: 20,
-              }}
-            >
-              GPS-verified mountain hikes, real local rock hunts, and friends
-              across every park. Free forever during launch.
-            </Text>
+            <View style={{ width: 44 }} />
           </View>
 
           <View
@@ -152,6 +317,9 @@ export function AuthOnboardingGate() {
               boxShadow: "0 16px 40px #0006",
             }}
           >
+            {mode === "signup" && (
+              <Text style={s.kicker}>STEP 1 OF 2 · YOUR ACCOUNT</Text>
+            )}
             <View style={s.between}>
               <Text style={s.sub}>
                 {mode === "signup"
@@ -162,13 +330,20 @@ export function AuthOnboardingGate() {
               </Text>
               {mode !== "reset" && (
                 <Pressable
+                  accessibilityRole="button"
                   onPress={() => {
+                    playSfx("tap");
                     setError("");
                     setNotice("");
                     setMode(mode === "signup" ? "signin" : "signup");
                   }}
+                  style={{
+                    minHeight: 40,
+                    justifyContent: "center",
+                    paddingHorizontal: 6,
+                  }}
                 >
-                  <Text style={[s.small, { color: sienna }]}>
+                  <Text style={[s.small, { color: sienna, fontSize: 13 }]}>
                     {mode === "signup" ? "Sign in instead" : "Create account"}
                   </Text>
                 </Pressable>
@@ -203,27 +378,15 @@ export function AuthOnboardingGate() {
             )}
 
             {mode === "signup" && (
-              <>
-                <TextInput
-                  accessibilityLabel="Display name"
-                  value={name}
-                  onChangeText={setName}
-                  placeholder="Your name (e.g. Lee Parsons)"
-                  placeholderTextColor="#616d64"
-                  autoCapitalize="words"
-                  style={[s.box, s.label, { padding: 13 }]}
-                />
-                <TextInput
-                  accessibilityLabel="Handle"
-                  value={handle}
-                  onChangeText={setHandle}
-                  placeholder="@handle (optional, e.g. lee)"
-                  placeholderTextColor="#616d64"
-                  autoCapitalize="none"
-                  autoCorrect={false}
-                  style={[s.box, s.label, { padding: 13 }]}
-                />
-              </>
+              <TextInput
+                accessibilityLabel="Display name"
+                value={name}
+                onChangeText={setName}
+                placeholder="Your name (e.g. Lee Parsons)"
+                placeholderTextColor="#616d64"
+                autoCapitalize="words"
+                style={[s.box, s.label, { padding: 14 }, webNoOutline]}
+              />
             )}
 
             <TextInput
@@ -235,7 +398,7 @@ export function AuthOnboardingGate() {
               keyboardType="email-address"
               autoCapitalize="none"
               autoCorrect={false}
-              style={[s.box, s.label, { padding: 13 }]}
+              style={[s.box, s.label, { padding: 14 }, webNoOutline]}
             />
 
             {mode !== "reset" && (
@@ -247,7 +410,7 @@ export function AuthOnboardingGate() {
                 placeholderTextColor="#616d64"
                 secureTextEntry
                 autoCapitalize="none"
-                style={[s.box, s.label, { padding: 13 }]}
+                style={[s.box, s.label, { padding: 14 }, webNoOutline]}
               />
             )}
 
@@ -263,7 +426,7 @@ export function AuthOnboardingGate() {
                 busy
                   ? "Working..."
                   : mode === "signup"
-                    ? "Create Account"
+                    ? "Continue to Territory"
                     : mode === "signin"
                       ? "Sign In"
                       : "Send Reset Link"
@@ -275,15 +438,23 @@ export function AuthOnboardingGate() {
 
             <View style={[s.between, { paddingTop: 2 }]}>
               {mode === "signin" ? (
-                <Pressable onPress={() => setMode("reset")}>
+                <Pressable
+                  accessibilityRole="button"
+                  onPress={() => setMode("reset")}
+                  style={{ minHeight: 38, justifyContent: "center" }}
+                >
                   <Text style={[s.small, { color: pine }]}>Forgot password?</Text>
                 </Pressable>
               ) : mode === "reset" ? (
-                <Pressable onPress={() => setMode("signin")}>
+                <Pressable
+                  accessibilityRole="button"
+                  onPress={() => setMode("signin")}
+                  style={{ minHeight: 38, justifyContent: "center" }}
+                >
                   <Text style={[s.small, { color: pine }]}>Back to sign in</Text>
                 </Pressable>
               ) : (
-                <Text style={s.small}>Starts honestly at 0% Claimed.</Text>
+                <Text style={s.small}>Handle created automatically.</Text>
               )}
               <Text style={s.small}>100% Free</Text>
             </View>
@@ -297,16 +468,23 @@ export function AuthOnboardingGate() {
 export function OnboardingScreen({
   current,
   autoWeather: initialAuto = true,
+  parks = [],
+  activeParkId,
   choose,
   close,
 }: {
   current?: Biome;
   autoWeather?: boolean;
-  choose: (b: Biome, autoWeather: boolean) => void;
+  parks?: ParkCluster[];
+  activeParkId?: string;
+  choose: (b: Biome, autoWeather: boolean, parkId?: string) => void;
   close: () => void;
 }) {
   const [selected, set] = useState<Biome>(current ?? findBiome("high_sierra"));
   const [autoWeather, setAutoWeather] = useState(initialAuto);
+  const [selectedPark, setSelectedPark] = useState<string>(
+    activeParkId ?? parks[0]?.park_id ?? "angeles",
+  );
   const { width, height } = useWindowDimensions();
   const compact = height < 750;
 
@@ -314,29 +492,44 @@ export function OnboardingScreen({
     <ScrollView
       contentContainerStyle={{
         flexGrow: 1,
-        paddingHorizontal: width < 380 ? 16 : 22,
-        paddingVertical: compact ? 14 : 24,
+        paddingHorizontal: width < 380 ? 16 : 20,
+        paddingVertical: compact ? 14 : 20,
         alignItems: "center",
-        gap: 14,
+        gap: 13,
       }}
       showsVerticalScrollIndicator={false}
     >
-      <Brand />
-      {current && (
-        <Pressable
-          accessibilityLabel="Close"
-          hitSlop={12}
-          onPress={close}
-          style={{ position: "absolute", right: 22, top: 22 }}
-        >
-          <X color={pine} />
-        </Pressable>
-      )}
+      <View style={[s.between, { width: "100%" }]}>
+        <View style={{ width: 40 }} />
+        <Brand />
+        {current ? (
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Close"
+            onPress={close}
+            style={{
+              width: 40,
+              height: 40,
+              borderRadius: 20,
+              alignItems: "center",
+              justifyContent: "center",
+            }}
+          >
+            <X color={pine} />
+          </Pressable>
+        ) : (
+          <View style={{ width: 40 }} />
+        )}
+      </View>
+
       <View style={{ alignItems: "center", gap: 4 }}>
+        {!current && (
+          <Text style={s.kicker}>STEP 2 OF 2 · YOUR TERRITORY</Text>
+        )}
         <Text
           style={{
             fontFamily: serif,
-            fontSize: width < 380 ? 27 : 31,
+            fontSize: width < 380 ? 26 : 30,
             color: pine,
             letterSpacing: -1,
             textAlign: "center",
@@ -352,7 +545,7 @@ export function OnboardingScreen({
             textAlign: "center",
           }}
         >
-          Matches live mountain weather automatically, or pin your favorite biome.
+          Syncs with live mountain weather or pins your favorite biome.
         </Text>
       </View>
 
@@ -368,7 +561,7 @@ export function OnboardingScreen({
           width: "100%",
           backgroundColor: autoWeather ? pine : "#fffcf5",
           borderRadius: 18,
-          padding: 14,
+          padding: 13,
           borderWidth: 1.5,
           borderColor: autoWeather ? gold : "#1a332624",
           flexDirection: "row",
@@ -415,6 +608,56 @@ export function OnboardingScreen({
         </View>
       </Pressable>
 
+      {/* 1-Tap Home Park Picker */}
+      {parks.length > 0 && (
+        <View style={{ width: "100%", gap: 7 }}>
+          <View style={s.row}>
+            <MapPin size={13} color={sienna} />
+            <Text style={s.kicker}>HOME REGION (START HERE ON THE MAP)</Text>
+          </View>
+          <ScrollView
+            horizontal
+            showsHorizontalScrollIndicator={false}
+            contentContainerStyle={{ gap: 8, paddingVertical: 2 }}
+          >
+            {parks.map((p) => {
+              const active = selectedPark === p.park_id;
+              return (
+                <Pressable
+                  key={p.park_id}
+                  accessibilityRole="radio"
+                  accessibilityState={{ checked: active }}
+                  onPress={() => {
+                    playSfx("tap");
+                    setSelectedPark(p.park_id);
+                  }}
+                  style={{
+                    backgroundColor: active ? pine : "#efeae0",
+                    borderRadius: 20,
+                    paddingHorizontal: 13,
+                    paddingVertical: 9,
+                    minHeight: 38,
+                    justifyContent: "center",
+                    borderWidth: 1,
+                    borderColor: active ? gold : "#1a33261a",
+                  }}
+                >
+                  <Text
+                    style={{
+                      fontFamily: ui,
+                      fontSize: 12,
+                      color: active ? cream : pine,
+                    }}
+                  >
+                    {shortParkName(p.name)} · {p.trail_count}
+                  </Text>
+                </Pressable>
+              );
+            })}
+          </ScrollView>
+        </View>
+      )}
+
       <Text style={[s.kicker, { alignSelf: "flex-start" }]}>
         {autoWeather ? "FALLBACK / CLEAR-DAY BIOME" : "PINNED HOME BIOME"}
       </Text>
@@ -424,11 +667,12 @@ export function OnboardingScreen({
           width: "100%",
           flexDirection: "row",
           flexWrap: "wrap",
-          gap: 11,
+          gap: 10,
         }}
       >
-        {biomes.map((b) => {
+        {biomes.map((b, idx) => {
           const active = b.id === selected.id;
+          const isFeaturedFull = idx === biomes.length - 1;
           return (
             <Pressable
               key={b.id}
@@ -440,9 +684,9 @@ export function OnboardingScreen({
                 set(b);
               }}
               style={({ pressed }) => ({
-                flexBasis: "47%",
+                flexBasis: isFeaturedFull ? "100%" : "47%",
                 flexGrow: 1,
-                minHeight: 116,
+                minHeight: isFeaturedFull ? 98 : 108,
                 borderRadius: 18,
                 overflow: "hidden",
                 opacity: pressed ? 0.85 : 1,
@@ -462,11 +706,34 @@ export function OnboardingScreen({
                 style={{
                   flex: 1,
                   justifyContent: "space-between",
-                  padding: 12,
+                  padding: 11,
                 }}
               >
                 <View style={s.between}>
-                  <b.Icon color="white" size={21} strokeWidth={1.7} />
+                  <View style={[s.row, { gap: 6 }]}>
+                    <b.Icon color="white" size={19} strokeWidth={1.7} />
+                    {isFeaturedFull && (
+                      <View
+                        style={{
+                          backgroundColor: "#1a3326cc",
+                          paddingHorizontal: 8,
+                          paddingVertical: 2,
+                          borderRadius: 10,
+                        }}
+                      >
+                        <Text
+                          style={{
+                            fontFamily: ui,
+                            fontSize: 9.5,
+                            color: cream,
+                            letterSpacing: 0.6,
+                          }}
+                        >
+                          PACIFIC NW
+                        </Text>
+                      </View>
+                    )}
+                  </View>
                   <View
                     style={{
                       width: 22,
@@ -487,8 +754,8 @@ export function OnboardingScreen({
                     style={{
                       fontFamily: serif,
                       color: "white",
-                      fontSize: 18,
-                      letterSpacing: -0.5,
+                      fontSize: 17.5,
+                      letterSpacing: -0.4,
                     }}
                   >
                     {b.name}
@@ -516,10 +783,10 @@ export function OnboardingScreen({
         accessibilityRole="button"
         onPress={() => {
           playSfx("claim");
-          choose(selected, autoWeather);
+          choose(selected, autoWeather, selectedPark);
         }}
         style={({ pressed }) => ({
-          marginTop: 6,
+          marginTop: 4,
           width: "100%",
           backgroundColor: pine,
           borderRadius: 28,

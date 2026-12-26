@@ -26,13 +26,21 @@ const ONBOARDED_KEY = "trailclaim:biome_onboarded:v1";
 
 function TrailclaimShell() {
   const { user, profile, loading, updateProfile } = useAuth();
-  const { livingBiome } = useTrailclaimStore();
+  const { livingBiome, parks, activePark, chooseActivePark } =
+    useTrailclaimStore();
   const [biomeDone, setBiomeDone] = useState<boolean | null>(null);
   const [previewId, setPreviewId] = useState<string>();
   const [notifFriendId, setNotifFriendId] = useState<string>();
   const [notifTab, setNotifTab] = useState<number>();
   const [route, setRoute] = useState<Route>("Home");
   const [open, setOpen] = useState(false);
+
+  // Always reset navigation cleanly to Home on sign-in or sign-out
+  useEffect(() => {
+    setRoute("Home");
+    setOpen(false);
+    setPreviewId(undefined);
+  }, [user?.id]);
 
   useEffect(() => {
     void AsyncStorage.getItem(ONBOARDED_KEY)
@@ -75,13 +83,21 @@ function TrailclaimShell() {
     return () => sub.remove();
   }, [route, open]);
 
-  async function chooseBiome(biome: Biome, autoWeather: boolean) {
+  async function chooseBiome(
+    biome: Biome,
+    autoWeather: boolean,
+    parkId?: string,
+  ) {
     setBiomeDone(true);
     void AsyncStorage.setItem(ONBOARDED_KEY, "1");
+    if (parkId) {
+      chooseActivePark(parkId);
+    }
     if (user) {
       await updateProfile({
         home_biome: biome.id,
         auto_weather_biome: autoWeather,
+        ...(parkId ? { active_park_id: parkId } : {}),
       });
     }
     back();
@@ -109,15 +125,17 @@ function TrailclaimShell() {
     return <AuthOnboardingGate />;
   }
 
-  // Step 2: Living Territory Biome Picker on first login (or when opened via Biome Switcher)
+  // Step 2: Living Territory Biome + Home Park Picker on first login (or Biome Switcher)
   if (!biomeDone || route === "Biome Switcher") {
     return (
       <SafeAreaView style={{ flex: 1, backgroundColor: cream }}>
         <OnboardingScreen
           current={biomeDone ? findBiome(profile?.home_biome) : undefined}
           autoWeather={profile?.auto_weather_biome ?? true}
+          parks={parks}
+          activeParkId={profile?.active_park_id ?? activePark.park_id}
           close={back}
-          choose={(b, auto) => void chooseBiome(b, auto)}
+          choose={(b, auto, parkId) => void chooseBiome(b, auto, parkId)}
         />
       </SafeAreaView>
     );
