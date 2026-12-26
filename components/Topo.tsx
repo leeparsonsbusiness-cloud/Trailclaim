@@ -21,7 +21,7 @@ import {
 import { pine, gold, mono, sienna, cream, ui } from "../theme/tokens";
 import { Point, gpsRoute, route, segment } from "../data/hikes";
 import { shortParkName } from "./Field";
-import type { ParkCluster, Trail } from "../types/schema";
+import type { ParkCluster, RockMapPin, Trail } from "../types/schema";
 import {
   getMapAttribution,
   getMapStyle,
@@ -67,13 +67,16 @@ export function Topo({
   focusTrails,
   parkClusters,
   territoryTracks,
+  rockPins,
   claimedIds = [],
   onSelectTrail,
   onSelectPark,
+  onSelectRockPin,
   onRegionChange,
   fraction,
   track = [],
   native = false,
+  liveMode = false,
   full = false,
   interactive = true,
   layer = "topo",
@@ -89,13 +92,16 @@ export function Topo({
   focusTrails?: Trail[];
   parkClusters?: ParkCluster[];
   territoryTracks?: TerritoryTrackItem[];
+  rockPins?: RockMapPin[];
   claimedIds?: string[];
   onSelectTrail?: (trailId: string) => void;
   onSelectPark?: (park: ParkCluster) => void;
+  onSelectRockPin?: (rockId: string) => void;
   onRegionChange?: (bounds: [number, number, number, number], zoom: number) => void;
   fraction?: number;
   track?: Point[];
   native?: boolean;
+  liveMode?: boolean;
   normalized?: boolean;
   full?: boolean;
   interactive?: boolean;
@@ -111,6 +117,7 @@ export function Topo({
   const [mapReady, setMapReady] = useState(false);
   const [hasLayout, setHasLayout] = useState(false);
   const [zoomLevel, setZoomLevel] = useState(11.5);
+  const [sparkPulse, setSparkPulse] = useState(false);
   const lastRecenterRef = useRef(0);
   const lastFitRef = useRef(0);
   const lastFlyRef = useRef(0);
@@ -122,22 +129,26 @@ export function Topo({
     if (territoryTracks?.length) {
       return territoryTracks.flatMap((t) => t.coords);
     }
+    if (rockPins?.length && !trail && !(allTrails?.length || focusTrails?.length)) {
+      return rockPins.map((r) => [r.lng, r.lat] as Point);
+    }
     const list = focusTrails?.length ? focusTrails : allTrails ?? [];
     return list.flatMap((t) =>
       t.head_lng != null && t.head_lat != null
         ? ([[t.head_lng, t.head_lat]] as Point[])
         : gpsRoute(t).slice(0, 1),
     );
-  }, [territoryTracks, focusTrails, allTrails]);
+  }, [territoryTracks, rockPins, trail, focusTrails, allTrails]);
 
   const initialBounds = useMemo(() => {
     if (trailPts.length) return boundsFor(trailPts);
     if (track.length > 1) return boundsFor(track);
     if (territoryTracks?.length && focusPts.length) return boundsFor(focusPts);
+    if (rockPins?.length && !allTrails?.length && focusPts.length) return boundsFor(focusPts);
     if (userCoord) return userBounds(userCoord);
     if (focusPts.length) return boundsFor(focusPts);
     return [-118.35, 34.08, -117.7, 34.42] as LngLatBounds;
-  }, [trailPts, track, territoryTracks, userCoord, focusPts]);
+  }, [trailPts, track, territoryTracks, rockPins, allTrails, userCoord, focusPts]);
 
   // Center blue dot cleanly above bottom sheet
   useEffect(() => {
@@ -358,7 +369,52 @@ export function Topo({
     return { type: "FeatureCollection" as const, features };
   }, [trailPts, trail?.is_summit]);
 
+  const goldTipGeoJson = useMemo(() => {
+    const tip = paintedPts.length > 0 ? paintedPts[paintedPts.length - 1] : null;
+    return {
+      type: "FeatureCollection" as const,
+      features: tip
+        ? [
+            {
+              type: "Feature" as const,
+              properties: {},
+              geometry: { type: "Point" as const, coordinates: tip },
+            },
+          ]
+        : [],
+    };
+  }, [paintedPts]);
+
+  const rockPinsGeoJson = useMemo(
+    () => ({
+      type: "FeatureCollection" as const,
+      features: (rockPins ?? []).map((r) => ({
+        type: "Feature" as const,
+        id: r.id,
+        properties: {
+          id: r.id,
+          name: r.name,
+          rare: r.rarity === "Rare" || r.rarity === "Super Rare" ? 1 : 0,
+        },
+        geometry: {
+          type: "Point" as const,
+          coordinates: [r.lng, r.lat] as Point,
+        },
+      })),
+    }),
+    [rockPins],
+  );
+
   const hasGold = paintedPts.length > 1;
+
+  useEffect(() => {
+    if (!hasGold || !liveMode) {
+      setSparkPulse(false);
+      return;
+    }
+    const id = setInterval(() => setSparkPulse((v) => !v), 950);
+    return () => clearInterval(id);
+  }, [hasGold, liveMode]);
   const activeStyle = getMapStyle(layer);
   const isSelectedClaimed = Boolean(trail && claimedIds.includes(trail.id));
   const selectedCoreColor = isSelectedClaimed
@@ -417,13 +473,25 @@ export function Topo({
         {territoryGeoJson.features.length > 0 && (
           <GeoJSONSource id="territory-tracks" data={territoryGeoJson}>
             <Layer
-              id="territory-glow"
+              id="territory-outer-bloom"
               type="line"
               layout={{ "line-cap": "round", "line-join": "round" }}
               paint={{
                 "line-color": gold,
-                "line-width": 11,
-                "line-opacity": 0.36,
+                "line-width": 22,
+                "line-blur": 11,
+                "line-opacity": 0.28,
+              }}
+            />
+            <Layer
+              id="territory-glow"
+              type="line"
+              layout={{ "line-cap": "round", "line-join": "round" }}
+              paint={{
+                "line-color": "#F2C14E",
+                "line-width": 10,
+                "line-blur": 3.5,
+                "line-opacity": 0.54,
               }}
             />
             <Layer
@@ -431,9 +499,9 @@ export function Topo({
               type="line"
               layout={{ "line-cap": "round", "line-join": "round" }}
               paint={{
-                "line-color": gold,
-                "line-width": 4.2,
-                "line-opacity": 1,
+                "line-color": "#FFF5D6",
+                "line-width": 2.4,
+                "line-opacity": 0.96,
               }}
             />
           </GeoJSONSource>
@@ -542,7 +610,7 @@ export function Topo({
           </GeoJSONSource>
         )}
 
-        {/* Selected Trail Route — High-Contrast Crisp Casing + Solid Brand Core */}
+        {/* Selected Trail Route — High-Contrast Preview or Muted Unwalked Guide During Live Hike */}
         {trailPts.length >= 2 && (
           <GeoJSONSource id="trail-base" data={baseGeoJson}>
             <Layer
@@ -551,8 +619,8 @@ export function Topo({
               layout={{ "line-cap": "round", "line-join": "round" }}
               paint={{
                 "line-color": "#091811",
-                "line-width": 10,
-                "line-opacity": 0.22,
+                "line-width": liveMode ? 7.5 : 10,
+                "line-opacity": liveMode ? 0.14 : 0.22,
               }}
             />
             <Layer
@@ -561,34 +629,55 @@ export function Topo({
               layout={{ "line-cap": "round", "line-join": "round" }}
               paint={{
                 "line-color": cream,
-                "line-width": 7.4,
-                "line-opacity": 0.95,
+                "line-width": liveMode ? 5.6 : 7.4,
+                "line-opacity": liveMode ? 0.72 : 0.95,
               }}
             />
             <Layer
               id="trail-base-line"
               type="line"
               layout={{ "line-cap": "round", "line-join": "round" }}
-              paint={{
-                "line-color": selectedCoreColor,
-                "line-width": 4.4,
-                "line-opacity": 1,
-              }}
+              paint={
+                liveMode
+                  ? {
+                      "line-color": pine,
+                      "line-width": 2.8,
+                      "line-dasharray": [2.2, 2],
+                      "line-opacity": 0.72,
+                    }
+                  : {
+                      "line-color": selectedCoreColor,
+                      "line-width": 4.4,
+                      "line-opacity": 1,
+                    }
+              }
             />
           </GeoJSONSource>
         )}
 
-        {/* Live Claim Gold Painted Track */}
+        {/* Radiant 4-Layer Sunlit Gold Thread (GPU Bloom + White-Gold Filament + Pulsing Spark Tip) */}
         {hasGold && (
           <GeoJSONSource id="trail-gold" data={goldGeoJson}>
             <Layer
-              id="trail-gold-glow"
+              id="trail-gold-outer-bloom"
               type="line"
               layout={{ "line-cap": "round", "line-join": "round" }}
               paint={{
                 "line-color": gold,
-                "line-width": 12,
-                "line-opacity": 0.42,
+                "line-width": 28,
+                "line-blur": 14,
+                "line-opacity": 0.3,
+              }}
+            />
+            <Layer
+              id="trail-gold-halo"
+              type="line"
+              layout={{ "line-cap": "round", "line-join": "round" }}
+              paint={{
+                "line-color": "#F2C14E",
+                "line-width": 14,
+                "line-blur": 5,
+                "line-opacity": 0.62,
               }}
             />
             <Layer
@@ -596,9 +685,95 @@ export function Topo({
               type="line"
               layout={{ "line-cap": "round", "line-join": "round" }}
               paint={{
-                "line-color": gold,
-                "line-width": 4.8,
-                "line-opacity": 1,
+                "line-color": "#F6D06B",
+                "line-width": 5.6,
+                "line-opacity": 0.98,
+              }}
+            />
+            <Layer
+              id="trail-gold-filament"
+              type="line"
+              layout={{ "line-cap": "round", "line-join": "round" }}
+              paint={{
+                "line-color": "#FFF7DC",
+                "line-width": 2.1,
+                "line-opacity": 0.96,
+              }}
+            />
+          </GeoJSONSource>
+        )}
+
+        {hasGold && liveMode && goldTipGeoJson.features.length > 0 && (
+          <GeoJSONSource id="trail-gold-tip" data={goldTipGeoJson}>
+            <Layer
+              id="trail-gold-tip-pulse"
+              type="circle"
+              paint={{
+                "circle-radius": sparkPulse ? 22 : 14,
+                "circle-color": "#F2C14E",
+                "circle-blur": 0.75,
+                "circle-opacity": sparkPulse ? 0.24 : 0.44,
+              }}
+            />
+            <Layer
+              id="trail-gold-tip-ring"
+              type="circle"
+              paint={{
+                "circle-radius": 8,
+                "circle-color": gold,
+                "circle-stroke-color": "#FFF7DC",
+                "circle-stroke-width": 2.2,
+              }}
+            />
+            <Layer
+              id="trail-gold-tip-core"
+              type="circle"
+              paint={{
+                "circle-radius": 3.2,
+                "circle-color": "#FFFDF2",
+              }}
+            />
+          </GeoJSONSource>
+        )}
+
+        {/* Private Personal Rock Discovery Pins ("Where I Found It") */}
+        {rockPinsGeoJson.features.length > 0 && (
+          <GeoJSONSource
+            id="rock-discovery-pins"
+            data={rockPinsGeoJson}
+            onPress={(e) => {
+              const id = e.nativeEvent.features?.[0]?.properties?.id;
+              if (typeof id === "string") onSelectRockPin?.(id);
+            }}
+          >
+            <Layer
+              id="rock-pin-halo"
+              type="circle"
+              paint={{
+                "circle-radius": 14,
+                "circle-color": [
+                  "case",
+                  ["==", ["get", "rare"], 1],
+                  gold,
+                  sienna,
+                ],
+                "circle-blur": 0.5,
+                "circle-opacity": 0.32,
+              }}
+            />
+            <Layer
+              id="rock-pin-dot"
+              type="circle"
+              paint={{
+                "circle-radius": 7.5,
+                "circle-color": sienna,
+                "circle-stroke-color": [
+                  "case",
+                  ["==", ["get", "rare"], 1],
+                  gold,
+                  "#FFF7DC",
+                ],
+                "circle-stroke-width": 2.4,
               }}
             />
           </GeoJSONSource>
@@ -739,9 +914,11 @@ function smoothPath(pts: number[][]): string {
 export function Profile({
   trail,
   progress,
+  dark = false,
 }: {
   trail: Trail;
   progress?: number;
+  dark?: boolean;
 }) {
   const realElev =
     Array.isArray(trail.elevation_profile) && trail.elevation_profile.length >= 3
@@ -775,10 +952,26 @@ export function Profile({
       ? Math.min(pts.length - 1, Math.round(clamped * (pts.length - 1)))
       : -1;
   const dot = dotIdx >= 0 ? pts[dotIdx] : null;
+  const walkedPts = dotIdx >= 1 ? pts.slice(0, dotIdx + 1) : [];
+  const walkedD = walkedPts.length >= 2 ? smoothPath(walkedPts) : "";
+  const walkedFillD =
+    walkedPts.length >= 2
+      ? `${walkedD} L${walkedPts[walkedPts.length - 1][0].toFixed(1)},70 L0,70 Z`
+      : "";
   const startFt = realElev ? realElev[0] : null;
   const peakFt = realElev
     ? Math.max(...realElev)
     : trail.summit_elevation_ft ?? null;
+  const curFt =
+    realElev && dotIdx >= 0
+      ? realElev[Math.min(realElev.length - 1, dotIdx)]
+      : null;
+  const remGainFt =
+    clamped !== undefined
+      ? Math.max(0, Math.round(trail.elevation_gain_ft * (1 - clamped)))
+      : null;
+  const subtleColor = dark ? "#d9e2d8" : "#647063";
+  const accentColor = dark ? "#F6D06B" : sienna;
 
   return (
     <View style={{ gap: 6 }}>
@@ -790,8 +983,20 @@ export function Profile({
       >
         <Defs>
           <SvgGradient id="elevFillNative" x1="0" y1="0" x2="0" y2="1">
-            <Stop offset="0%" stopColor={gold} stopOpacity={0.42} />
+            <Stop offset="0%" stopColor={gold} stopOpacity={dark ? 0.52 : 0.42} />
             <Stop offset="100%" stopColor={gold} stopOpacity={0.04} />
+          </SvgGradient>
+          <SvgGradient id="elevDimNative" x1="0" y1="0" x2="0" y2="1">
+            <Stop
+              offset="0%"
+              stopColor={dark ? cream : pine}
+              stopOpacity={dark ? 0.16 : 0.1}
+            />
+            <Stop
+              offset="100%"
+              stopColor={dark ? cream : pine}
+              stopOpacity={0.01}
+            />
           </SvgGradient>
         </Defs>
         {[18, 40, 62].map((y) => (
@@ -801,51 +1006,89 @@ export function Profile({
             y1={y}
             x2="300"
             y2={y}
-            stroke="#1a3326"
-            strokeOpacity={0.08}
+            stroke={dark ? cream : pine}
+            strokeOpacity={dark ? 0.14 : 0.08}
             strokeDasharray="3 4"
             strokeWidth={1}
           />
         ))}
-        {!!fillD && <Path d={fillD} fill="url(#elevFillNative)" />}
+        {!!fillD && (
+          <Path
+            d={fillD}
+            fill={
+              clamped !== undefined
+                ? "url(#elevDimNative)"
+                : "url(#elevFillNative)"
+            }
+          />
+        )}
         {!!strokeD && (
           <Path
             d={strokeD}
-            stroke={gold}
+            stroke={clamped !== undefined ? (dark ? "#d9e2d880" : "#1a332645") : gold}
             fill="none"
-            strokeWidth={2.5}
+            strokeWidth={clamped !== undefined ? 2 : 2.5}
+            strokeDasharray={clamped !== undefined ? "4 4" : undefined}
             strokeLinecap="round"
             strokeLinejoin="round"
           />
         )}
+        {!!walkedFillD && <Path d={walkedFillD} fill="url(#elevFillNative)" />}
+        {!!walkedD && (
+          <>
+            <Path
+              d={walkedD}
+              stroke="#F2C14E"
+              strokeOpacity={0.45}
+              fill="none"
+              strokeWidth={6}
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            />
+            <Path
+              d={walkedD}
+              stroke="#FFF5D6"
+              fill="none"
+              strokeWidth={2.4}
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            />
+          </>
+        )}
         {dot && (
           <>
-            <Circle cx={dot[0]} cy={dot[1]} r={7} fill="#d4a02448" />
+            <Circle cx={dot[0]} cy={dot[1]} r={9} fill="#F2C14E55" />
             <Circle
               cx={dot[0]}
               cy={dot[1]}
-              r={3.8}
-              fill={gold}
-              stroke={pine}
-              strokeWidth={1.6}
+              r={4.2}
+              fill="#FFF7DC"
+              stroke={gold}
+              strokeWidth={2}
             />
           </>
         )}
       </Svg>
-      {(startFt != null || peakFt != null) && (
+      {(startFt != null || peakFt != null || curFt != null) && (
         <View
           style={{
             flexDirection: "row",
             justifyContent: "space-between",
           }}
         >
-          <Text style={{ fontFamily: ui, fontSize: 10.5, color: "#647063" }}>
-            {startFt != null ? `Start ${startFt.toLocaleString()} ft` : "Trailhead"}
+          <Text style={{ fontFamily: ui, fontSize: 10.5, color: subtleColor }}>
+            {curFt != null
+              ? `Now ${curFt.toLocaleString()} ft`
+              : startFt != null
+                ? `Start ${startFt.toLocaleString()} ft`
+                : "Trailhead"}
           </Text>
-          <Text style={{ fontFamily: ui, fontSize: 10.5, color: sienna }}>
-            +{trail.elevation_gain_ft.toLocaleString()} ft gain
+          <Text style={{ fontFamily: ui, fontSize: 10.5, color: accentColor }}>
+            {remGainFt != null
+              ? `${remGainFt.toLocaleString()} ft climb left`
+              : `+${trail.elevation_gain_ft.toLocaleString()} ft gain`}
           </Text>
-          <Text style={{ fontFamily: ui, fontSize: 10.5, color: "#647063" }}>
+          <Text style={{ fontFamily: ui, fontSize: 10.5, color: subtleColor }}>
             {peakFt != null ? `High ${peakFt.toLocaleString()} ft` : ""}
           </Text>
         </View>

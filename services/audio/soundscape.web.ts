@@ -64,3 +64,7 @@ export function playSfx(_kind: SfxKind) {
 export function hapticWarning() {
   // Native haptics on iOS/Android only
 }
+
+export function hapticSuccess() {
+  // Native haptics on iOS/Android only
+}

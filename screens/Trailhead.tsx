@@ -37,6 +37,10 @@ import Trash2 from "lucide-react-native/icons/trash-2";
 import Compass from "lucide-react-native/icons/compass";
 import Bookmark from "lucide-react-native/icons/bookmark";
 import Send from "lucide-react-native/icons/send";
+import Share2 from "lucide-react-native/icons/share-2";
+import Trophy from "lucide-react-native/icons/trophy";
+import Gem from "lucide-react-native/icons/gem";
+import MapPinPlus from "lucide-react-native/icons/map-pin-plus";
 import MapIcon from "lucide-react-native/icons/map";
 import Plus from "lucide-react-native/icons/plus";
 import X from "lucide-react-native/icons/x";
@@ -45,6 +49,8 @@ import type { Biome } from "../data/biomes";
 import type {
   ParkCluster,
   RockHuntItem,
+  RockMapPin,
+  RockSpecimen,
   Trail,
   TrailCondition,
 } from "../types/schema";
@@ -73,6 +79,7 @@ import {
   listOfflinePacks,
   queueOfflineHike,
   syncAndVerifyHike,
+  type OfflineDownloadProgress,
   type OfflineTrailPack,
 } from "../services/offline/trailPacks";
 import {
@@ -86,7 +93,12 @@ import {
   postTrailCondition,
   saveRockSpecimen,
   sendDirectMessage,
+  submitParkRequest,
 } from "../services/supabase/dataService";
+import {
+  buildTrailShareUrl,
+  shareOrCopyLink,
+} from "../services/share/publicLinks";
 import { stopBackgroundTracking } from "../services/gps/backgroundTracker";
 import {
   checkAirQualityWarning,
@@ -223,16 +235,29 @@ function TrailRow({
           {formatDifficulty(trail.difficulty)}
           {trail.park_name ? ` · ${shortParkName(trail.park_name)}` : ""}
         </Text>
-        <View style={[s.row, { gap: 8 }]}>
+        <View style={[s.row, { gap: 8, flexWrap: "wrap" }]}>
           {awayLabel && (
             <Text style={[s.small, { fontSize: 11, color: sienna }]}>
               {awayLabel}
             </Text>
           )}
           {offlineReady && (
-            <Text style={[s.small, { fontSize: 11, color: pine }]}>
-              ✓ Offline ready
-            </Text>
+            <View
+              style={{
+                backgroundColor: "#1d5e3a",
+                paddingHorizontal: 7,
+                paddingVertical: 2,
+                borderRadius: 9,
+                flexDirection: "row",
+                alignItems: "center",
+                gap: 3,
+              }}
+            >
+              <Check size={10} color="#e6f9ee" strokeWidth={3} />
+              <Text style={{ fontFamily: ui, fontSize: 9.5, color: "#e6f9ee" }}>
+                Offline Ready
+              </Text>
+            </View>
           )}
         </View>
       </View>
@@ -262,6 +287,7 @@ export function TrailheadKioskScreen({
     savedTrailIds,
     toggleBookmark,
     friendships,
+    rocks,
     livingBiome,
     atmosphere,
     daylight,
@@ -302,13 +328,25 @@ export function TrailheadKioskScreen({
   const [reportText, setReportText] = useState("");
   const [reportBusy, setReportBusy] = useState(false);
 
-  // Real offline packs
+  // Real offline packs (5a: explicit download only with live tile progress)
   const [packs, setPacks] = useState<OfflineTrailPack[]>([]);
   const [downloadingKey, setDownloadingKey] = useState<string | null>(null);
-  const [downloadPct, setDownloadPct] = useState(0);
+  const [downloadProgress, setDownloadProgress] =
+    useState<OfflineDownloadProgress | null>(null);
   const [downloadError, setDownloadError] = useState("");
 
-  // 1-tap Share Trail to Friend modal
+  // Private rock discovery pin popover on Trailhead map (4a)
+  const [selectedRockPinId, setSelectedRockPinId] = useState<string | null>(null);
+
+  // Request My Park inline form (6a)
+  const [parkReqOpen, setParkReqOpen] = useState(false);
+  const [parkReqName, setParkReqName] = useState("");
+  const [parkReqState, setParkReqState] = useState("");
+  const [parkReqTrail, setParkReqTrail] = useState("");
+  const [parkReqBusy, setParkReqBusy] = useState(false);
+  const [parkReqMsg, setParkReqMsg] = useState("");
+
+  // 1-tap Share Trail (Public Link + Friend DM)
   const [shareOpen, setShareOpen] = useState(false);
   const [shareStatus, setShareStatus] = useState("");
 
@@ -628,6 +666,48 @@ export function TrailheadKioskScreen({
     [friendships],
   );
 
+  // Private personal rock discovery pins for the Trailhead 2D map (4a)
+  const trailheadRockPins = useMemo<RockMapPin[]>(() => {
+    const pinned = rocks.filter(
+      (r): r is RockSpecimen & { exact_lat: number; exact_lng: number } =>
+        r.exact_lat != null && r.exact_lng != null,
+    );
+    if (!pinned.length) return [];
+    const anchor: Point | null =
+      selected && selected.head_lng != null && selected.head_lat != null
+        ? [selected.head_lng, selected.head_lat]
+        : null;
+    const filtered = anchor
+      ? pinned.filter(
+          (r) =>
+            r.trail_id === selected?.id ||
+            distance(anchor, [r.exact_lng, r.exact_lat]) <= 22,
+        )
+      : pinned;
+    return filtered.slice(0, 60).map((r) => ({
+      id: r.id,
+      name: r.rock_name,
+      rarity: r.rarity || "Common",
+      lng: r.exact_lng,
+      lat: r.exact_lat,
+      photoUri: r.photo_path,
+      observedAt: r.observed_at,
+    }));
+  }, [rocks, selected]);
+
+  const inspectedRockPin = useMemo(
+    () =>
+      selectedRockPinId
+        ? rocks.find((r) => r.id === selectedRockPinId) ?? null
+        : null,
+    [rocks, selectedRockPinId],
+  );
+
+  const totalOfflineMb = useMemo(
+    () => packs.reduce((sum, p) => sum + (p.packSizeMb || 0), 0),
+    [packs],
+  );
+
   const selectTrailOnMap = useCallback(
     async (id: string) => {
       playSfx("tap");
@@ -763,11 +843,23 @@ export function TrailheadKioskScreen({
     playSfx("tap");
     setDownloadError("");
     setDownloadingKey(tr.id);
-    setDownloadPct(5);
-    const res = await downloadTrailPack(tr, (pct) => setDownloadPct(pct));
+    setDownloadProgress({
+      percent: 4,
+      completedTiles: 0,
+      requiredTiles: 0,
+      sizeMb: 0,
+      stage: "Preparing offline topo pack...",
+    });
+    const res = await downloadTrailPack(tr, (progress) =>
+      setDownloadProgress(progress),
+    );
     setDownloadingKey(null);
+    setDownloadProgress(null);
     if (res.error) setDownloadError(res.error);
-    else await reloadPacks();
+    else {
+      playSfx("claim");
+      await reloadPacks();
+    }
   }
 
   async function handleDownloadPark(parkId: string) {
@@ -777,14 +869,67 @@ export function TrailheadKioskScreen({
     playSfx("tap");
     setDownloadError("");
     setDownloadingKey(`park:${parkId}`);
-    setDownloadPct(5);
+    setDownloadProgress({
+      percent: 4,
+      completedTiles: 0,
+      requiredTiles: 0,
+      sizeMb: 0,
+      stage: `Loading ${shortParkName(p.name)} trails...`,
+    });
     const parkTrails = await fetchTrailsInViewport({ parkId, limit: 60 });
-    const res = await downloadParkPack(parkId, p.name, parkTrails, (pct) =>
-      setDownloadPct(pct),
+    const res = await downloadParkPack(parkId, p.name, parkTrails, (progress) =>
+      setDownloadProgress(progress),
     );
     setDownloadingKey(null);
+    setDownloadProgress(null);
     if (res.error) setDownloadError(res.error);
-    else await reloadPacks();
+    else {
+      playSfx("claim");
+      await reloadPacks();
+    }
+  }
+
+  async function handleSharePublicTrailLink() {
+    if (!selected) return;
+    playSfx("tap");
+    const url = buildTrailShareUrl(selected.id);
+    const res = await shareOrCopyLink({
+      title: `${title(selected)} — Trailclaim`,
+      message: `Check out ${title(selected)} (${selected.distance_mi.toFixed(1)} mi · ${formatGain(selected.elevation_gain_ft)}) on Trailclaim`,
+      url,
+    });
+    if (res.status === "copied") {
+      setShareStatus("Public trail link copied! Anyone can preview without an account.");
+    } else if (res.status === "shared") {
+      setShareStatus("Trail link shared!");
+    } else {
+      setShareStatus(`Share link: ${res.url}`);
+    }
+  }
+
+  async function handleSubmitParkRequest() {
+    if (!user || !parkReqName.trim() || !parkReqState.trim()) return;
+    playSfx("tap");
+    setParkReqBusy(true);
+    setParkReqMsg("");
+    const res = await submitParkRequest({
+      userId: user.id,
+      parkName: parkReqName.trim(),
+      stateRegion: parkReqState.trim(),
+      favoriteTrail: parkReqTrail.trim() || undefined,
+    });
+    setParkReqBusy(false);
+    if (res.error) {
+      setParkReqMsg(res.error);
+    } else {
+      playSfx("claim");
+      setParkReqMsg(
+        `Requested "${parkReqName.trim()}"! We prioritize the most-requested parks next.`,
+      );
+      setParkReqName("");
+      setParkReqState("");
+      setParkReqTrail("");
+    }
   }
 
   async function handleDeletePack(packKey: string) {
@@ -1434,10 +1579,10 @@ export function TrailheadKioskScreen({
   const mapBottomInset =
     mode === "live"
       ? hudExpanded
-        ? 410
+        ? 305
         : isWebPreview
-          ? 328
-          : 268
+          ? 206
+          : 184
       : sheetHeight + 10;
 
   const totalTrailCount = parks.reduce((acc, p) => acc + p.trail_count, 0);
@@ -1466,6 +1611,14 @@ export function TrailheadKioskScreen({
           clue: "Spot along trail outcrops.",
         }));
 
+  const matchedHuntCount = liveHuntList.filter((item) =>
+    hike.rocks.some(
+      (found) => found.toLowerCase() === item.name.toLowerCase(),
+    ),
+  ).length;
+  const rockHuntComplete =
+    liveHuntList.length > 0 && matchedHuntCount >= liveHuntList.length;
+
   return (
     <View style={{ flex: 1, backgroundColor: "#dce2d5" }}>
       {/* FULL-BLEED INTERACTIVE 2D MAP */}
@@ -1477,6 +1630,11 @@ export function TrailheadKioskScreen({
         focusTrails={focusTrails}
         parkClusters={mode === "map" ? parks : undefined}
         claimedIds={claimedTrailIds}
+        rockPins={trailheadRockPins}
+        onSelectRockPin={(rockId) => {
+          playSfx("tap");
+          setSelectedRockPinId(rockId);
+        }}
         onSelectTrail={
           mode === "live" ? undefined : (id) => void selectTrailOnMap(id)
         }
@@ -1485,6 +1643,7 @@ export function TrailheadKioskScreen({
         full
         interactive
         layer={layer}
+        liveMode={mode === "live"}
         fraction={mode === "live" && !recorded ? hike.fraction : undefined}
         native={mode === "live" && (!isWebPreview || recorded)}
         track={mode === "live" ? hike.track : []}
@@ -1769,25 +1928,95 @@ export function TrailheadKioskScreen({
           </View>
         )}
 
-        {/* LIVE HIKE ROCK SCAVENGER COUNTER + OFF-TRAIL ALERT */}
+        {/* LIVE HIKE ROCK SCAVENGER COUNTER + SUMMIT REACHED CELEBRATION + OFF-TRAIL ALERT (3a & 4a) */}
         {mode === "live" && (
           <View style={{ alignItems: "center", gap: 6 }}>
-            <Pressable
-              onPress={() => showPanel("rocks")}
-              style={[
-                s.pill,
-                {
-                  backgroundColor: "#f5f0e6f2",
-                  borderWidth: 1,
-                  borderColor: "#1a33261f",
-                },
-              ]}
-            >
-              <Text style={[s.small, { color: pine }]}>
-                Rock Hunt: {hike.rocks.length}/{Math.max(1, liveHuntList.length)}{" "}
-                Found{hike.rocks.length ? ` · ${hike.rocks[0]} ✓` : ""}
-              </Text>
-            </Pressable>
+            <View style={[s.row, { gap: 6, flexWrap: "wrap", justifyContent: "center" }]}>
+              <Pressable
+                onPress={() => showPanel("rocks")}
+                style={[
+                  s.pill,
+                  {
+                    backgroundColor: rockHuntComplete ? gold : "#142a1fe8",
+                    borderWidth: 1,
+                    borderColor: rockHuntComplete ? "#fff3cb" : "#d4a02455",
+                    flexDirection: "row",
+                    alignItems: "center",
+                    gap: 5,
+                    paddingVertical: 6,
+                    paddingHorizontal: 12,
+                  },
+                ]}
+              >
+                <Gem size={12} color={rockHuntComplete ? pine : gold} />
+                <Text
+                  style={[
+                    s.small,
+                    {
+                      color: rockHuntComplete ? pine : cream,
+                      fontSize: 11.5,
+                      fontWeight: rockHuntComplete ? "700" : "500",
+                    },
+                  ]}
+                >
+                  {rockHuntComplete
+                    ? "Rock Hunt Complete ✓"
+                    : `Rock Hunt: ${hike.rocks.length}/${Math.max(1, liveHuntList.length)} Found`}
+                </Text>
+              </Pressable>
+
+              {hike.summitReached && !hike.summitJustHit && (
+                <View
+                  style={[
+                    s.pill,
+                    {
+                      backgroundColor: gold,
+                      paddingVertical: 6,
+                      paddingHorizontal: 11,
+                      flexDirection: "row",
+                      alignItems: "center",
+                      gap: 4,
+                    },
+                  ]}
+                >
+                  <Trophy size={12} color={pine} />
+                  <Text style={{ fontFamily: ui, fontSize: 11, color: pine }}>
+                    Summit Reached ★
+                  </Text>
+                </View>
+              )}
+            </View>
+
+            {hike.summitJustHit && (
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Dismiss summit reached banner"
+                onPress={hike.dismissSummitBanner}
+                style={{
+                  backgroundColor: gold,
+                  borderRadius: 18,
+                  paddingVertical: 10,
+                  paddingHorizontal: 15,
+                  borderWidth: 1.5,
+                  borderColor: "#fff6d8",
+                  flexDirection: "row",
+                  alignItems: "center",
+                  gap: 9,
+                  boxShadow: "0 6px 22px #d4a02470",
+                }}
+              >
+                <Trophy size={17} color={pine} />
+                <View style={{ flexShrink: 1 }}>
+                  <Text style={[s.label, { color: pine, fontSize: 13 }]}>
+                    Summit Reached! Claim Gold Locked
+                  </Text>
+                  <Text style={{ fontFamily: ui, fontSize: 10.5, color: "#2b4235" }}>
+                    Recording stays live — tap to dismiss
+                  </Text>
+                </View>
+                <X size={15} color={pine} />
+              </Pressable>
+            )}
 
             {hike.isOffTrail && hike.offTrailFt !== null && (
               <View
@@ -1796,116 +2025,308 @@ export function TrailheadKioskScreen({
                   s.row,
                   {
                     backgroundColor: sienna,
-                    paddingVertical: 8,
-                    paddingHorizontal: 14,
+                    paddingVertical: 7,
+                    paddingHorizontal: 13,
                     gap: 6,
+                    borderWidth: 1,
+                    borderColor: "#ffffff38",
                   },
                 ]}
               >
-                <TriangleAlert size={15} color={cream} />
-                <Text style={[s.label, { color: cream, fontSize: 13 }]}>
+                <TriangleAlert size={14} color={cream} />
+                <Text style={[s.label, { color: cream, fontSize: 12 }]}>
                   Off Trail · {hike.offTrailFt.toLocaleString()} ft from route
                 </Text>
               </View>
             )}
           </View>
         )}
+
+        {/* PRIVATE ROCK DISCOVERY PIN INSPECTOR POPOVER (4a) */}
+        {inspectedRockPin && (
+          <View
+            style={[
+              s.box,
+              {
+                backgroundColor: "#f5f0e6fb",
+                borderColor: gold,
+                borderWidth: 1.5,
+                flexDirection: "row",
+                alignItems: "center",
+                gap: 11,
+                padding: 11,
+                boxShadow: "0 10px 26px #0b1c1444",
+              },
+            ]}
+          >
+            <Mineral
+              name={inspectedRockPin.rock_name}
+              size={48}
+              photoUri={inspectedRockPin.photo_path ?? undefined}
+            />
+            <View style={{ flex: 1, gap: 2 }}>
+              <View style={[s.row, { gap: 6 }]}>
+                <Text style={[s.kicker, { color: sienna, fontSize: 9 }]}>
+                  YOUR FIND · PRIVATE PIN
+                </Text>
+              </View>
+              <Text style={[s.label, { fontSize: 14 }]} numberOfLines={1}>
+                {inspectedRockPin.rock_name}
+              </Text>
+              <Text style={[s.small, { fontSize: 11 }]} numberOfLines={1}>
+                {inspectedRockPin.geology_unit || inspectedRockPin.rarity} ·{" "}
+                {new Date(inspectedRockPin.observed_at).toLocaleDateString()}
+              </Text>
+            </View>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Close rock pin"
+              onPress={() => setSelectedRockPinId(null)}
+              style={{
+                width: 30,
+                height: 30,
+                borderRadius: 15,
+                backgroundColor: "#e8e3d6",
+                alignItems: "center",
+                justifyContent: "center",
+              }}
+            >
+              <X size={15} color={pine} />
+            </Pressable>
+          </View>
+        )}
       </View>
 
-      {/* LIVE HIKE MINIMAL FIELD HUD */}
+      {/* SLEEK DARK-PINE GLASS LIVE HIKE HUD (2a — ~75% PURE MAP) */}
       {mode === "live" ? (
         <Animated.View
           style={{
             position: "absolute",
-            bottom: 14,
-            left: 14,
-            right: 14,
+            bottom: 12,
+            left: 12,
+            right: 12,
             zIndex: 20,
-            borderRadius: 24,
-            backgroundColor: "#f5f0e6f7",
-            padding: 16,
-            gap: 11,
+            borderRadius: 22,
+            backgroundColor: "#142a1ff0",
+            borderWidth: 1,
+            borderColor: "#d4a0244a",
+            paddingHorizontal: 14,
+            paddingVertical: 12,
+            gap: 9,
             opacity: transition,
-            boxShadow: "0 10px 30px #0b1c1438",
+            boxShadow: "0 12px 34px #06120c78",
           }}
         >
+          {/* Compact Top Row + 1-Tap Expandable Climb Drawer */}
           <Pressable
-            onPress={() => setHudExpanded((v) => !v)}
+            accessibilityRole="button"
+            accessibilityLabel={hudExpanded ? "Hide climb elevation profile" : "Show climb elevation profile"}
+            onPress={() => {
+              playSfx("tap");
+              setHudExpanded((v) => !v);
+            }}
             style={s.between}
           >
-            <Text style={s.kicker}>
+            <Text
+              numberOfLines={1}
+              style={{
+                fontFamily: ui,
+                fontSize: 11,
+                letterSpacing: 1.1,
+                color: gold,
+                flex: 1,
+                paddingRight: 8,
+              }}
+            >
               {recorded
                 ? "PERSONAL RECORDING"
-                : "TRAILCLAIM • " + title(activeTrail).toUpperCase()}
+                : title(activeTrail).toUpperCase()}
             </Text>
-            <View style={[s.row, { gap: 4 }]}>
-              <Text style={[s.small, { fontSize: 11 }]}>
-                {hudExpanded ? "Hide climb" : "Climb"}
-              </Text>
-              {hudExpanded ? (
-                <ChevronDown size={15} color={pine} />
-              ) : (
-                <ChevronUp size={15} color={pine} />
-              )}
-            </View>
+            {!recorded && (
+              <View
+                style={{
+                  backgroundColor: "#ffffff14",
+                  borderRadius: 12,
+                  paddingHorizontal: 9,
+                  paddingVertical: 4,
+                  flexDirection: "row",
+                  alignItems: "center",
+                  gap: 3,
+                }}
+              >
+                <Text style={{ fontFamily: ui, fontSize: 10.5, color: cream }}>
+                  {hudExpanded ? "Hide Climb" : "Climb"}
+                </Text>
+                {hudExpanded ? (
+                  <ChevronDown size={13} color={gold} />
+                ) : (
+                  <ChevronUp size={13} color={gold} />
+                )}
+              </View>
+            )}
           </Pressable>
 
-          <Stats
-            items={[
-              ["DISTANCE", hike.miles.toFixed(2) + " mi"],
-              ["ELEVATION", "+" + hike.gain + " ft"],
+          {/* Thin Molten Gold Progress Thread */}
+          <View
+            style={{
+              height: 4,
+              borderRadius: 4,
+              backgroundColor: "#ffffff1c",
+              overflow: "hidden",
+            }}
+          >
+            <View
+              style={{
+                height: "100%",
+                width: recorded
+                  ? `${Math.min(100, Math.max(8, hike.track.length * 4))}%`
+                  : `${Math.min(100, Math.max(4, Math.round(hike.fraction * 100)))}%`,
+                backgroundColor: gold,
+                borderRadius: 4,
+              }}
+            />
+          </View>
+
+          {/* Single Compact Stat Row */}
+          <View style={[s.row, { justifyContent: "space-between", gap: 6 }]}>
+            {[
+              ["DISTANCE", `${hike.miles.toFixed(2)} mi`],
+              ["ELEVATION", `+${hike.gain} ft`],
               ["TIME", elapsed(hike.seconds)],
               recorded
                 ? ["GPS PTS", String(hike.track.length)]
-                : ["PROGRESS", Math.round(hike.fraction * 100) + "%"],
-            ]}
-          />
+                : ["CLAIM", `${Math.round(hike.fraction * 100)}%`],
+            ].map(([k, v]) => (
+              <View key={k} style={{ flex: 1 }}>
+                <Text
+                  style={{
+                    fontFamily: ui,
+                    fontSize: 9,
+                    letterSpacing: 0.9,
+                    color: "#a8bca9",
+                  }}
+                >
+                  {k}
+                </Text>
+                <Text
+                  numberOfLines={1}
+                  style={{
+                    fontFamily: mono,
+                    fontSize: 14,
+                    color: cream,
+                    marginTop: 1,
+                  }}
+                >
+                  {v}
+                </Text>
+              </View>
+            ))}
+          </View>
 
+          {/* Expandable Live Elevation Profile (1a) */}
           {hudExpanded && !recorded && (
-            <View style={[s.box, { padding: 10 }]}>
-              <Profile trail={activeTrail} progress={hike.fraction} />
-            </View>
-          )}
-
-          {isWebPreview && (
             <View
-              style={[
-                s.box,
-                { backgroundColor: "#fff8e8", borderColor: gold, padding: 10 },
-              ]}
+              style={{
+                backgroundColor: "#0e1f17d8",
+                borderRadius: 14,
+                padding: 10,
+                borderWidth: 1,
+                borderColor: "#d4a02430",
+              }}
             >
-              <Text style={s.small}>
-                Live pocket GPS runs on the iPhone TestFlight app. Web preview is
-                for route & UI inspection.
-              </Text>
+              <Profile trail={activeTrail} progress={hike.fraction} dark />
             </View>
           )}
 
-          <View style={s.row}>
-            <Button
-              on={() => {
+          {/* Compact Single-Row Action Bar (Scan Rock · Pause · Finish) */}
+          <View style={[s.row, { gap: 8 }]}>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Scan Rock"
+              onPress={() => {
+                playSfx("tap");
                 setScanNotice("");
                 showPanel("rocks");
               }}
-              icon={<Scan size={18} color={cream} />}
-              name="Scan Rock"
-              color={sienna}
-              style={{ flex: 1 }}
-            />
-            <Button
-              name={hike.paused ? "Resume" : "Pause"}
-              style={{ flex: 1 }}
-              on={() => hike.pause(!hike.paused)}
-            />
+              style={({ pressed }) => ({
+                flex: 1.15,
+                minHeight: 42,
+                borderRadius: 15,
+                backgroundColor: sienna,
+                flexDirection: "row",
+                alignItems: "center",
+                justifyContent: "center",
+                gap: 5,
+                opacity: pressed ? 0.8 : 1,
+              })}
+            >
+              <Scan size={15} color={cream} />
+              <Text style={{ fontFamily: ui, fontSize: 12.5, color: cream }}>
+                Scan Rock
+              </Text>
+            </Pressable>
+
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={hike.paused ? "Resume" : "Pause"}
+              onPress={() => {
+                playSfx("tap");
+                hike.pause(!hike.paused);
+              }}
+              style={({ pressed }) => ({
+                flex: 0.9,
+                minHeight: 42,
+                borderRadius: 15,
+                backgroundColor: "#ffffff1e",
+                borderWidth: 1,
+                borderColor: "#ffffff28",
+                alignItems: "center",
+                justifyContent: "center",
+                opacity: pressed ? 0.8 : 1,
+              })}
+            >
+              <Text style={{ fontFamily: ui, fontSize: 12.5, color: cream }}>
+                {hike.paused ? "Resume" : "Pause"}
+              </Text>
+            </Pressable>
+
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Finish Hike"
+              onPress={() => {
+                playSfx("tap");
+                hike.pause(true);
+                showPanel("finish");
+              }}
+              style={({ pressed }) => ({
+                flex: 1,
+                minHeight: 42,
+                borderRadius: 15,
+                backgroundColor: gold,
+                alignItems: "center",
+                justifyContent: "center",
+                opacity: pressed ? 0.85 : 1,
+              })}
+            >
+              <Text style={{ fontFamily: ui, fontSize: 12.5, color: pine }}>
+                Finish
+              </Text>
+            </Pressable>
           </View>
-          <Button
-            name="Finish Hike"
-            color={gold}
-            on={() => {
-              hike.pause(true);
-              showPanel("finish");
-            }}
-          />
+
+          {isWebPreview && (
+            <Text
+              style={{
+                fontFamily: ui,
+                fontSize: 10.5,
+                color: "#b8ccb9",
+                textAlign: "center",
+              }}
+            >
+              Pocket GPS recording runs live on iPhone TestFlight · Web is route
+              & HUD preview
+            </Text>
+          )}
         </Animated.View>
       ) : (
         /* 3-POSITION WARM CREAM BOTTOM SHEET */
@@ -2017,61 +2438,114 @@ export function TrailheadKioskScreen({
           >
             {mode === "offline" ? (
               <>
-                <Text style={s.title}>Offline Maps</Text>
-                <Text style={s.small}>
-                  Download trail or park USGS topo maps on Wi-Fi so navigation
-                  works in Airplane Mode with zero cell service.
-                </Text>
+                <View style={s.between}>
+                  <View style={{ flex: 1 }}>
+                    <Text style={s.title}>Offline Maps</Text>
+                    <Text style={s.small}>
+                      Explicit download only — maps, 48h forecast & rock hunt
+                      cached for zero-service trails.
+                    </Text>
+                  </View>
+                  <View
+                    style={{
+                      backgroundColor: "#1d5e3a",
+                      borderRadius: 14,
+                      paddingHorizontal: 10,
+                      paddingVertical: 6,
+                      alignItems: "center",
+                    }}
+                  >
+                    <Text style={{ fontFamily: mono, fontSize: 12, color: "#e6f9ee" }}>
+                      {totalOfflineMb.toFixed(1)} MB
+                    </Text>
+                    <Text style={{ fontFamily: ui, fontSize: 9, color: "#c9ebd6" }}>
+                      {packs.length} {packs.length === 1 ? "PACK" : "PACKS"}
+                    </Text>
+                  </View>
+                </View>
+
+                {downloadProgress && (
+                  <View
+                    style={[
+                      s.box,
+                      {
+                        backgroundColor: "#142a1f",
+                        borderColor: gold,
+                        gap: 7,
+                      },
+                    ]}
+                  >
+                    <View style={s.between}>
+                      <Text style={{ fontFamily: ui, fontSize: 12, color: cream }}>
+                        {downloadProgress.stage}
+                      </Text>
+                      <Text style={{ fontFamily: mono, fontSize: 12, color: gold }}>
+                        {downloadProgress.percent}%
+                      </Text>
+                    </View>
+                    <View
+                      style={{
+                        height: 6,
+                        borderRadius: 6,
+                        backgroundColor: "#ffffff20",
+                        overflow: "hidden",
+                      }}
+                    >
+                      <View
+                        style={{
+                          height: "100%",
+                          width: `${Math.min(100, Math.max(4, downloadProgress.percent))}%`,
+                          backgroundColor: gold,
+                          borderRadius: 6,
+                        }}
+                      />
+                    </View>
+                    <Text style={{ fontFamily: mono, fontSize: 11, color: "#c2d4c4" }}>
+                      {downloadProgress.requiredTiles > 0
+                        ? `Caching ${downloadProgress.completedTiles}/${downloadProgress.requiredTiles} topo tiles · ${downloadProgress.sizeMb.toFixed(1)} MB`
+                        : "Saving trail route, elevation & 48h weather..."}
+                    </Text>
+                  </View>
+                )}
+
                 {!!downloadError && (
                   <Text style={[s.small, { color: sienna }]}>
                     {downloadError}
                   </Text>
                 )}
-                <View style={s.box}>
-                  <Text style={s.label}>Download Whole Park</Text>
-                  {parks.map((p) => {
-                    const key = `park:${p.park_id}`;
-                    const hasPark = packs.some((x) => x.trailId === key);
-                    const busy = downloadingKey === key;
-                    return (
-                      <Button
-                        key={p.park_id}
-                        name={
-                          busy
-                            ? `Downloading ${p.name}… ${downloadPct}%`
-                            : hasPark
-                              ? `${p.name} Offline Ready`
-                              : `Download ${p.name}`
-                        }
-                        icon={
-                          hasPark ? (
-                            <Check size={16} color={pine} />
-                          ) : (
-                            <Download size={16} color={pine} />
-                          )
-                        }
-                        color={hasPark ? "#e8e4d8" : gold}
-                        disabled={Boolean(downloadingKey) || hasPark}
-                        on={() => void handleDownloadPark(p.park_id)}
-                      />
-                    );
-                  })}
-                </View>
 
                 <Text style={s.sub}>Saved on Device ({packs.length})</Text>
                 {!packs.length ? (
                   <Text style={s.small}>
-                    No offline maps saved yet. Download any trail or whole park
-                    above.
+                    No offline maps saved yet. Tap Download on any trail preview
+                    or choose a whole park below.
                   </Text>
                 ) : (
                   packs.map((p) => (
                     <View key={p.trailId} style={[s.box, s.between]}>
-                      <View style={{ flex: 1, gap: 2 }}>
-                        <Text style={s.label}>{p.name}</Text>
+                      <View style={{ flex: 1, gap: 4 }}>
+                        <View style={[s.row, { gap: 6 }]}>
+                          <Text style={[s.label, { flexShrink: 1 }]} numberOfLines={1}>
+                            {p.name}
+                          </Text>
+                          <View
+                            style={{
+                              backgroundColor: "#1d5e3a",
+                              paddingHorizontal: 6,
+                              paddingVertical: 1.5,
+                              borderRadius: 8,
+                            }}
+                          >
+                            <Text style={{ fontFamily: ui, fontSize: 9, color: "#e6f9ee" }}>
+                              ✓ Ready
+                            </Text>
+                          </View>
+                        </View>
                         <Text style={s.small}>
-                          {p.packSizeMb.toFixed(1)} MB · Saved{" "}
-                          {new Date(p.downloadedAt).toLocaleDateString()}
+                          {p.packSizeMb.toFixed(1)} MB
+                          {p.tileCount ? ` · ${p.tileCount} tiles` : ""}
+                          {p.weatherSnapshot ? " · 48h forecast" : ""}
+                          {p.rockHunt?.length ? ` · ${p.rockHunt.length} rocks` : ""}
                         </Text>
                       </View>
                       <Pressable
@@ -2089,6 +2563,37 @@ export function TrailheadKioskScreen({
                     </View>
                   ))
                 )}
+
+                <View style={s.box}>
+                  <Text style={s.label}>Download Whole Park</Text>
+                  {parks.map((p) => {
+                    const key = `park:${p.park_id}`;
+                    const hasPark = packs.some((x) => x.trailId === key);
+                    const busy = downloadingKey === key;
+                    return (
+                      <Button
+                        key={p.park_id}
+                        name={
+                          busy
+                            ? `Caching ${shortParkName(p.name)}… ${downloadProgress?.percent ?? 0}%`
+                            : hasPark
+                              ? `${shortParkName(p.name)} Offline Ready`
+                              : `Download ${shortParkName(p.name)}`
+                        }
+                        icon={
+                          hasPark ? (
+                            <Check size={16} color="#e6f9ee" />
+                          ) : (
+                            <Download size={16} color={pine} />
+                          )
+                        }
+                        color={hasPark ? "#1d5e3a" : gold}
+                        disabled={Boolean(downloadingKey) || hasPark}
+                        on={() => void handleDownloadPark(p.park_id)}
+                      />
+                    );
+                  })}
+                </View>
               </>
             ) : mode === "record" ? (
               <>
@@ -2117,14 +2622,40 @@ export function TrailheadKioskScreen({
               /* IMAGE-13 INSPIRED CRISP WARM CREAM TRAIL PREVIEW */
               <>
                 <View style={s.between}>
-                  <View style={{ flex: 1, gap: 2 }}>
+                  <View style={{ flex: 1, gap: 4 }}>
                     <Text style={s.title}>{title(selected)}</Text>
-                    <Text style={s.small}>
-                      {selected.park_name || selected.area_name}
-                      {selectedAwayMi != null
-                        ? ` · ${formatAway(selectedAwayMi)}`
-                        : ""}
-                    </Text>
+                    <View style={[s.row, { gap: 7, flexWrap: "wrap" }]}>
+                      <Text style={s.small}>
+                        {selected.park_name || selected.area_name}
+                        {selectedAwayMi != null
+                          ? ` · ${formatAway(selectedAwayMi)}`
+                          : ""}
+                      </Text>
+                      {isPackDownloaded(selected) && (
+                        <View
+                          style={{
+                            backgroundColor: "#1d5e3a",
+                            paddingHorizontal: 8,
+                            paddingVertical: 2.5,
+                            borderRadius: 10,
+                            flexDirection: "row",
+                            alignItems: "center",
+                            gap: 4,
+                          }}
+                        >
+                          <Check size={11} color="#e6f9ee" strokeWidth={3} />
+                          <Text
+                            style={{
+                              fontFamily: ui,
+                              fontSize: 10,
+                              color: "#e6f9ee",
+                            }}
+                          >
+                            Offline Ready
+                          </Text>
+                        </View>
+                      )}
+                    </View>
                   </View>
                   <View style={[s.row, { gap: 6 }]}>
                     <Pressable
@@ -2155,9 +2686,10 @@ export function TrailheadKioskScreen({
                     </Pressable>
                     <Pressable
                       accessibilityRole="button"
-                      accessibilityLabel="Send trail to friend"
+                      accessibilityLabel="Share trail"
                       onPress={() => {
                         playSfx("tap");
+                        setShareStatus("");
                         setShareOpen((v) => !v);
                       }}
                       style={{
@@ -2169,25 +2701,34 @@ export function TrailheadKioskScreen({
                         justifyContent: "center",
                       }}
                     >
-                      <Send size={16} color={pine} />
+                      <Share2 size={16} color={pine} />
                     </Pressable>
                   </View>
                 </View>
 
                 {shareOpen && (
-                  <View style={s.box}>
-                    <Text style={s.label}>Send Trail to a Friend</Text>
+                  <View style={[s.box, { gap: 9 }]}>
+                    <Text style={s.label}>Share Trail</Text>
+                    <Button
+                      name="Copy / Share Public Web Link"
+                      icon={<Share2 size={15} color={pine} />}
+                      color={gold}
+                      on={() => void handleSharePublicTrailLink()}
+                    />
+                    <Text style={[s.kicker, { fontSize: 9.5, marginTop: 2 }]}>
+                      OR SEND DIRECTLY IN CAMPFIRE
+                    </Text>
                     {!acceptedFriends.length ? (
                       <Text style={s.small}>
-                        Add friends in Campfire first to share trails directly
-                        into chat.
+                        Add friends in Campfire to send trails directly in chat.
                       </Text>
                     ) : (
                       acceptedFriends.map((f) => (
                         <Button
                           key={f.id}
                           name={`Send to ${f.other_profile.display_name}`}
-                          color={gold}
+                          icon={<Send size={14} color={cream} />}
+                          color={pine}
                           on={() =>
                             void shareTrailWithFriend(
                               f.other_profile.id,
@@ -2251,30 +2792,76 @@ export function TrailheadKioskScreen({
                   />
                 </View>
 
-                <Button
-                  name={
-                    downloadingKey === selected.id
-                      ? `Downloading Offline Map… ${downloadPct}%`
-                      : isPackDownloaded(selected)
-                        ? "Offline Map Ready (Tap to Manage)"
+                {downloadingKey === selected.id && downloadProgress ? (
+                  <View
+                    style={[
+                      s.box,
+                      {
+                        backgroundColor: "#142a1f",
+                        borderColor: gold,
+                        gap: 7,
+                      },
+                    ]}
+                  >
+                    <View style={s.between}>
+                      <Text style={{ fontFamily: ui, fontSize: 12, color: cream }}>
+                        {downloadProgress.stage}
+                      </Text>
+                      <Text style={{ fontFamily: mono, fontSize: 12, color: gold }}>
+                        {downloadProgress.percent}%
+                      </Text>
+                    </View>
+                    <View
+                      style={{
+                        height: 6,
+                        borderRadius: 6,
+                        backgroundColor: "#ffffff20",
+                        overflow: "hidden",
+                      }}
+                    >
+                      <View
+                        style={{
+                          height: "100%",
+                          width: `${Math.min(100, Math.max(4, downloadProgress.percent))}%`,
+                          backgroundColor: gold,
+                          borderRadius: 6,
+                        }}
+                      />
+                    </View>
+                    <Text style={{ fontFamily: mono, fontSize: 11, color: "#c2d4c4" }}>
+                      {downloadProgress.requiredTiles > 0
+                        ? `Caching ${downloadProgress.completedTiles}/${downloadProgress.requiredTiles} topo tiles · ${downloadProgress.sizeMb.toFixed(1)} MB`
+                        : "Saving trail route, 48h weather & rock hunt..."}
+                    </Text>
+                  </View>
+                ) : (
+                  <Button
+                    name={
+                      isPackDownloaded(selected)
+                        ? "Offline Ready · Manage Packs"
                         : `Download Offline Map (${(selected.offline_pack_mb ?? 4.2).toFixed(1)} MB)`
-                  }
-                  icon={
-                    isPackDownloaded(selected) ? (
-                      <Check size={16} color={pine} />
-                    ) : (
-                      <Download size={16} color={pine} />
-                    )
-                  }
-                  color={isPackDownloaded(selected) ? "#e8e4d8" : cream}
-                  disabled={Boolean(downloadingKey)}
-                  style={{ borderWidth: 1, borderColor: "#1a33262e" }}
-                  on={() =>
-                    isPackDownloaded(selected)
-                      ? setMode("offline")
-                      : void handleDownloadTrail(selected)
-                  }
-                />
+                    }
+                    icon={
+                      isPackDownloaded(selected) ? (
+                        <Check size={16} color="#e6f9ee" />
+                      ) : (
+                        <Download size={16} color={pine} />
+                      )
+                    }
+                    color={isPackDownloaded(selected) ? "#1d5e3a" : cream}
+                    disabled={Boolean(downloadingKey)}
+                    style={
+                      isPackDownloaded(selected)
+                        ? undefined
+                        : { borderWidth: 1, borderColor: "#1a33262e" }
+                    }
+                    on={() =>
+                      isPackDownloaded(selected)
+                        ? setMode("offline")
+                        : void handleDownloadTrail(selected)
+                    }
+                  />
+                )}
                 {!!downloadError && (
                   <Text style={[s.small, { color: sienna }]}>
                     {downloadError}
@@ -2594,7 +3181,11 @@ export function TrailheadKioskScreen({
                     }}
                   />
                   <Button
-                    name="Offline Maps"
+                    name={
+                      packs.length > 0
+                        ? `Offline (${packs.length})`
+                        : "Offline Maps"
+                    }
                     color={cream}
                     style={{
                       borderWidth: 1,
@@ -2606,6 +3197,71 @@ export function TrailheadKioskScreen({
                       setSnap("mid");
                     }}
                   />
+                </View>
+
+                {/* REQUEST MY PARK EXPANDABLE FORM (6a) */}
+                <View style={[s.box, { gap: 9 }]}>
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel="Request My Park"
+                    onPress={() => {
+                      playSfx("tap");
+                      setParkReqOpen((v) => !v);
+                      setParkReqMsg("");
+                    }}
+                    style={s.between}
+                  >
+                    <View style={[s.row, { gap: 8, flex: 1 }]}>
+                      <MapPinPlus size={17} color={sienna} />
+                      <View style={{ flex: 1 }}>
+                        <Text style={s.label}>Don't see your park?</Text>
+                        <Text style={[s.small, { fontSize: 11 }]}>
+                          Request a park & we'll map its trails + geology next
+                        </Text>
+                      </View>
+                    </View>
+                    <Text style={[s.kicker, { color: sienna }]}>
+                      {parkReqOpen ? "CLOSE" : "REQUEST"}
+                    </Text>
+                  </Pressable>
+
+                  {parkReqOpen && (
+                    <View style={{ gap: 8, paddingTop: 4 }}>
+                      <TextInput
+                        value={parkReqName}
+                        onChangeText={setParkReqName}
+                        placeholder="Park or National Forest name (e.g. Zion NP)"
+                        placeholderTextColor="#616d64"
+                        style={[s.box, s.label, { padding: 11 }]}
+                      />
+                      <TextInput
+                        value={parkReqState}
+                        onChangeText={setParkReqState}
+                        placeholder="State or region (e.g. Utah)"
+                        placeholderTextColor="#616d64"
+                        style={[s.box, s.label, { padding: 11 }]}
+                      />
+                      <TextInput
+                        value={parkReqTrail}
+                        onChangeText={setParkReqTrail}
+                        placeholder="Favorite trail there (optional)"
+                        placeholderTextColor="#616d64"
+                        style={[s.box, s.label, { padding: 11 }]}
+                      />
+                      <Button
+                        name={parkReqBusy ? "Submitting..." : "Submit Park Request"}
+                        color={gold}
+                        disabled={
+                          parkReqBusy || !parkReqName.trim() || !parkReqState.trim()
+                        }
+                        on={() => void handleSubmitParkRequest()}
+                      />
+                    </View>
+                  )}
+
+                  {!!parkReqMsg && (
+                    <Text style={[s.small, { color: pine }]}>{parkReqMsg}</Text>
+                  )}
                 </View>
               </>
             )}

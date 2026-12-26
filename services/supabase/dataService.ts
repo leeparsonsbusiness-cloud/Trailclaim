@@ -11,6 +11,7 @@ import type {
   LeaderboardEntry,
   OfflineRockQueueItem,
   ParkCluster,
+  PublicShareRecord,
   RockHuntItem,
   RockSpecimen,
   Trail,
@@ -477,6 +478,17 @@ export async function saveRockSpecimen(input: {
 
 export async function fetchRockCollection(userId?: string): Promise<RockSpecimen[]> {
   if (!supabase) return [];
+  const { data: rpcData, error: rpcErr } = await supabase.rpc(
+    "get_rock_collection_with_coords",
+    { p_user_id: userId ?? null },
+  );
+  if (!rpcErr && Array.isArray(rpcData)) {
+    return rpcData.map((r: Record<string, unknown>) => ({
+      ...(r as unknown as RockSpecimen),
+      exact_lat: r.exact_lat != null ? Number(r.exact_lat) : null,
+      exact_lng: r.exact_lng != null ? Number(r.exact_lng) : null,
+    }));
+  }
   let q = supabase
     .from("real_rock_collection")
     .select("*")
@@ -1047,4 +1059,65 @@ export async function deleteMyAccountRemote(): Promise<{ error?: string }> {
   if (!supabase) return { error: "Offline" };
   const { error } = await supabase.functions.invoke("delete-account");
   return error ? { error: error.message } : {};
+}
+
+// ---------- PARK REQUESTS ("REQUEST MY PARK") ----------
+
+export async function submitParkRequest(input: {
+  userId: string;
+  parkName: string;
+  stateRegion: string;
+  favoriteTrail?: string;
+}): Promise<{ ok: boolean; error?: string }> {
+  if (!supabase) return { ok: false, error: "Offline — try again with signal." };
+  const parkName = input.parkName.trim();
+  const stateRegion = input.stateRegion.trim();
+  if (parkName.length < 2 || stateRegion.length < 2) {
+    return { ok: false, error: "Enter both a park name and state/region." };
+  }
+  const { error } = await supabase.from("park_requests").insert({
+    user_id: input.userId,
+    park_name: parkName,
+    state_region: stateRegion,
+    favorite_trail: input.favoriteTrail?.trim() || null,
+  });
+  return error ? { ok: false, error: error.message } : { ok: true };
+}
+
+// ---------- PUBLIC WEB SHARE CARDS (ZERO PII / ZERO LOGIN WALL) ----------
+
+export async function upsertPublicShare(input: {
+  slug: string;
+  kind: "trail" | "rock" | "profile";
+  ownerId: string;
+  payload: Record<string, unknown>;
+}): Promise<{ slug: string; error?: string }> {
+  if (!supabase) return { slug: input.slug, error: "Offline" };
+  const cleanSlug = input.slug.trim().toLowerCase().replace(/[^a-z0-9:_-]/g, "");
+  const { error } = await supabase.from("public_shares").upsert(
+    {
+      slug: cleanSlug,
+      kind: input.kind,
+      owner_id: input.ownerId,
+      payload: input.payload,
+      updated_at: new Date().toISOString(),
+    },
+    { onConflict: "slug" },
+  );
+  return error ? { slug: cleanSlug, error: error.message } : { slug: cleanSlug };
+}
+
+export async function fetchPublicShare(
+  slug: string,
+): Promise<PublicShareRecord | null> {
+  if (!supabase) return null;
+  const cleanSlug = slug.trim().toLowerCase();
+  if (!cleanSlug) return null;
+  const { data, error } = await supabase
+    .from("public_shares")
+    .select("*")
+    .eq("slug", cleanSlug)
+    .maybeSingle();
+  if (error || !data) return null;
+  return data as PublicShareRecord;
 }

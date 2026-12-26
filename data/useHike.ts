@@ -9,7 +9,11 @@ import {
   readSessionBreadcrumbs,
 } from "../services/gps/backgroundTracker";
 import { appendBreadcrumb } from "../services/offline/offlineDb";
-import { hapticWarning } from "../services/audio/soundscape";
+import {
+  hapticSuccess,
+  hapticWarning,
+  playSfx,
+} from "../services/audio/soundscape";
 
 // Live GPS runs on native iOS/Android only — no fake 60s auto-walk on web.
 export const isWebPreview = Platform.OS === "web";
@@ -86,6 +90,8 @@ export function useHike(trail: Trail, active: boolean, isCustomRecording = false
   const [track, trace] = useState<Point[]>([]);
   const [currentCoord, setCurrentCoord] = useState<Point | null>(null);
   const [offTrailFt, setOffTrailFt] = useState<number | null>(null);
+  const [summitReached, setSummitReached] = useState(false);
+  const [summitJustHit, setSummitJustHit] = useState(false);
   const [status, signal] = useState(
     isWebPreview ? "iOS app required for GPS" : "Acquiring GPS",
   );
@@ -97,6 +103,8 @@ export function useHike(trail: Trail, active: boolean, isCustomRecording = false
   const millis = useRef(0);
   const anchor = useRef(Date.now());
   const lastBuzzRef = useRef(0);
+  const summitHitRef = useRef(false);
+  const milesRef = useRef(0);
 
   // Reset session metrics whenever a new hike starts
   useEffect(() => {
@@ -104,6 +112,9 @@ export function useHike(trail: Trail, active: boolean, isCustomRecording = false
     sessionIdRef.current = `hike-${trail.id}-${Date.now()}`;
     millis.current = 0;
     anchor.current = Date.now();
+    lastBuzzRef.current = 0;
+    summitHitRef.current = false;
+    milesRef.current = 0;
     pause(false);
     time(0);
     mileage(0);
@@ -111,6 +122,8 @@ export function useHike(trail: Trail, active: boolean, isCustomRecording = false
     setMaxSpeed(0);
     trace([]);
     setOffTrailFt(null);
+    setSummitReached(false);
+    setSummitJustHit(false);
     scan([]);
     setRockPhotos({});
   }, [active, trail.id]);
@@ -203,14 +216,30 @@ export function useHike(trail: Trail, active: boolean, isCustomRecording = false
           setCurrentCoord(point);
           signal(`${modeTag} ±${Math.round(accuracy)} m`);
 
-          // Real Off-Trail check (> 150 ft from surveyed route on curated trails)
+          // Real Off-Trail check (> 150 ft from surveyed route, gentle cue max once per 90s)
           if (!isCustomRecording && routePts.length >= 2) {
             const ft = distanceToTrailFeet(point, routePts);
             setOffTrailFt(ft);
-            if (ft !== null && ft > 150 && Date.now() - lastBuzzRef.current > 30000) {
+            if (ft !== null && ft > 150 && Date.now() - lastBuzzRef.current > 90000) {
               lastBuzzRef.current = Date.now();
               hapticWarning();
-              Vibration.vibrate(250);
+              playSfx("message");
+              Vibration.vibrate([0, 120, 90, 120]);
+            }
+
+            // Summit / Turnaround celebration check (within 120 ft of summit/end point after walking)
+            if (!summitHitRef.current) {
+              const endPt = routePts[routePts.length - 1];
+              const distToEndFt = distance(point, endPt) * 5280;
+              const minWalked = Math.min(0.12, trail.distance_mi * 0.15);
+              if (distToEndFt <= 120 && milesRef.current >= minWalked) {
+                summitHitRef.current = true;
+                setSummitReached(true);
+                setSummitJustHit(true);
+                hapticSuccess();
+                setTimeout(() => hapticSuccess(), 240);
+                playSfx("claim");
+              }
             }
           }
 
@@ -241,6 +270,7 @@ export function useHike(trail: Trail, active: boolean, isCustomRecording = false
               return;
             }
             setMaxSpeed((prev) => Math.max(prev, mph));
+            milesRef.current += delta;
             mileage((m) => m + delta);
           }
           if (
@@ -284,6 +314,9 @@ export function useHike(trail: Trail, active: boolean, isCustomRecording = false
     currentCoord,
     offTrailFt,
     isOffTrail,
+    summitReached,
+    summitJustHit,
+    dismissSummitBanner: () => setSummitJustHit(false),
     rocks,
     rockPhotos,
     maxSpeedMph,

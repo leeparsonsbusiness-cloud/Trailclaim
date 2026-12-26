@@ -195,3 +195,11 @@ export function hapticWarning() {
     // ignore
   }
 }
+
+export function hapticSuccess() {
+  try {
+    void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+  } catch {
+    // ignore
+  }
+}

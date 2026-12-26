@@ -116,9 +116,27 @@ export interface RockSpecimen {
   geology_note: string | null;
   photo_path: string | null;
   fuzzed_zone: string | null;
+  exact_lat?: number | null;
+  exact_lng?: number | null;
   matched_hunt: boolean;
   notes: string | null;
   observed_at: string;
+}
+
+export interface RockMapPin {
+  id: string;
+  name: string;
+  rarity?: string;
+  lng: number;
+  lat: number;
+}
+
+export interface PublicShareRecord {
+  slug: string;
+  kind: "trail" | "rock" | "profile";
+  owner_id: string;
+  payload: Record<string, unknown>;
+  created_at: string;
 }
 
 export interface OfflineRockQueueItem {

@@ -12,7 +12,7 @@ import type { Map as LeafletMap, TileLayer, LayerGroup } from "leaflet";
 import { pine, gold, sienna, cream, ui } from "../theme/tokens";
 import { Point, gpsRoute, route, segment } from "../data/hikes";
 import { shortParkName } from "./Field";
-import type { ParkCluster, Trail } from "../types/schema";
+import type { ParkCluster, RockMapPin, Trail } from "../types/schema";
 import {
   getMapAttribution,
   getMapOverlayTileUrl,
@@ -80,6 +80,23 @@ function ensureLeafletCss() {
     .leaflet-tooltip-top:before {
       border-top-color: rgba(26, 51, 38, 0.94);
     }
+    @keyframes tcSparkPulse {
+      0% { transform: translate(-50%, -50%) scale(0.85); opacity: 0.78; }
+      50% { transform: translate(-50%, -50%) scale(1.45); opacity: 0.25; }
+      100% { transform: translate(-50%, -50%) scale(0.85); opacity: 0.78; }
+    }
+    .tc-spark-wrap { position: relative; width: 0; height: 0; }
+    .tc-spark-halo {
+      position: absolute; left: 0; top: 0; width: 28px; height: 28px;
+      border-radius: 999px; background: radial-gradient(circle, rgba(246,208,107,0.85) 0%, rgba(212,160,36,0.25) 55%, rgba(212,160,36,0) 100%);
+      animation: tcSparkPulse 1.8s ease-in-out infinite;
+    }
+    .tc-spark-core {
+      position: absolute; left: 0; top: 0; width: 12px; height: 12px;
+      border-radius: 999px; background: #FFF7DC; border: 2.4px solid #D4A024;
+      transform: translate(-50%, -50%);
+      box-shadow: 0 0 12px rgba(246, 208, 107, 0.95);
+    }
   `;
   document.head.appendChild(style);
 }
@@ -114,13 +131,16 @@ export function Topo({
   focusTrails,
   parkClusters,
   territoryTracks,
+  rockPins,
   claimedIds = [],
   onSelectTrail,
   onSelectPark,
+  onSelectRockPin,
   onRegionChange,
   fraction,
   track = [],
   native = false,
+  liveMode = false,
   full = false,
   interactive = true,
   layer = "topo",
@@ -135,13 +155,16 @@ export function Topo({
   focusTrails?: Trail[];
   parkClusters?: ParkCluster[];
   territoryTracks?: TerritoryTrackItem[];
+  rockPins?: RockMapPin[];
   claimedIds?: string[];
   onSelectTrail?: (trailId: string) => void;
   onSelectPark?: (park: ParkCluster) => void;
+  onSelectRockPin?: (rockId: string) => void;
   onRegionChange?: (bounds: [number, number, number, number], zoom: number) => void;
   fraction?: number;
   track?: Point[];
   native?: boolean;
+  liveMode?: boolean;
   normalized?: boolean;
   full?: boolean;
   interactive?: boolean;
@@ -210,11 +233,13 @@ export function Topo({
           ? track
           : territoryTracks?.length
             ? territoryTracks.flatMap((t) => t.coords)
-            : (focusTrails?.length ? focusTrails : allTrails ?? []).flatMap((t) =>
-                t.head_lng != null && t.head_lat != null
-                  ? ([[t.head_lng, t.head_lat]] as Point[])
-                  : gpsRoute(t).slice(0, 1),
-              );
+            : rockPins?.length && !(focusTrails?.length || allTrails?.length)
+              ? rockPins.map((r) => [r.lng, r.lat] as Point)
+              : (focusTrails?.length ? focusTrails : allTrails ?? []).flatMap((t) =>
+                  t.head_lng != null && t.head_lat != null
+                    ? ([[t.head_lng, t.head_lat]] as Point[])
+                    : gpsRoute(t).slice(0, 1),
+                );
 
       if (pts.length) {
         map.fitBounds(L.latLngBounds(pts.map(toLatLng)), {
@@ -279,8 +304,9 @@ export function Topo({
       for (const item of territoryTracks) {
         if (item.coords.length < 2) continue;
         const latLngs = item.coords.map(toLatLng);
-        L.polyline(latLngs, { color: gold, weight: 10, opacity: 0.36 }).addTo(group);
-        L.polyline(latLngs, { color: gold, weight: 4.2, opacity: 1 }).addTo(group);
+        L.polyline(latLngs, { color: gold, weight: 18, opacity: 0.2 }).addTo(group);
+        L.polyline(latLngs, { color: "#F2C14E", weight: 9, opacity: 0.5 }).addTo(group);
+        L.polyline(latLngs, { color: "#FFF5D6", weight: 2.5, opacity: 0.96 }).addTo(group);
       }
     }
 
@@ -358,17 +384,28 @@ export function Topo({
           ? EASY_COLOR
           : sienna;
 
-      L.polyline(latLngs, { color: "#091811", weight: 10, opacity: 0.22 }).addTo(
-        group,
-      );
-      L.polyline(latLngs, { color: cream, weight: 7.4, opacity: 0.95 }).addTo(
-        group,
-      );
-      L.polyline(latLngs, {
-        color: selectedColor,
-        weight: 4.4,
-        opacity: 1,
-      }).addTo(group);
+      if (liveMode) {
+        L.polyline(latLngs, { color: "#091811", weight: 7.5, opacity: 0.14 }).addTo(group);
+        L.polyline(latLngs, { color: cream, weight: 5.5, opacity: 0.72 }).addTo(group);
+        L.polyline(latLngs, {
+          color: pine,
+          weight: 2.8,
+          dashArray: "6 6",
+          opacity: 0.72,
+        }).addTo(group);
+      } else {
+        L.polyline(latLngs, { color: "#091811", weight: 10, opacity: 0.22 }).addTo(
+          group,
+        );
+        L.polyline(latLngs, { color: cream, weight: 7.4, opacity: 0.95 }).addTo(
+          group,
+        );
+        L.polyline(latLngs, {
+          color: selectedColor,
+          weight: 4.4,
+          opacity: 1,
+        }).addTo(group);
+      }
 
       if (latLngs.length) {
         L.circleMarker(latLngs[0], {
@@ -419,10 +456,45 @@ export function Topo({
           : [];
     if (painted.length > 1) {
       const pLatLngs = painted.map(toLatLng);
-      L.polyline(pLatLngs, { color: gold, weight: 12, opacity: 0.4 }).addTo(
-        group,
-      );
-      L.polyline(pLatLngs, { color: gold, weight: 4.8, opacity: 1 }).addTo(group);
+      // 4-layer Radiant Sunlit Gold Thread
+      L.polyline(pLatLngs, { color: gold, weight: 22, opacity: 0.2 }).addTo(group);
+      L.polyline(pLatLngs, { color: "#F2C14E", weight: 12, opacity: 0.45 }).addTo(group);
+      L.polyline(pLatLngs, { color: "#F6D06B", weight: 5.4, opacity: 0.98 }).addTo(group);
+      L.polyline(pLatLngs, { color: "#FFF7DC", weight: 2.0, opacity: 0.96 }).addTo(group);
+
+      if (liveMode) {
+        const tip = pLatLngs[pLatLngs.length - 1];
+        const sparkIcon = L.divIcon({
+          className: "",
+          html: `<div class="tc-spark-wrap"><div class="tc-spark-halo"></div><div class="tc-spark-core"></div></div>`,
+          iconSize: [0, 0],
+        });
+        L.marker(tip, { icon: sparkIcon, interactive: false }).addTo(group);
+      }
+    }
+
+    if (rockPins?.length) {
+      for (const r of rockPins) {
+        const isRare = r.rarity === "Rare" || r.rarity === "Super Rare";
+        L.circleMarker([r.lat, r.lng], {
+          radius: 13,
+          stroke: false,
+          fillColor: isRare ? gold : sienna,
+          fillOpacity: 0.28,
+        }).addTo(group);
+        const rPin = L.circleMarker([r.lat, r.lng], {
+          radius: 7.4,
+          color: isRare ? gold : "#FFF7DC",
+          weight: 2.4,
+          fillColor: sienna,
+          fillOpacity: 0.98,
+        }).bindTooltip(`${r.name}${r.rarity ? ` · ${r.rarity}` : ""}`, {
+          direction: "top",
+          offset: [0, -8],
+        });
+        if (onSelectRockPin) rPin.on("click", () => onSelectRockPin(r.id));
+        rPin.addTo(group);
+      }
     }
 
     if (userCoord) {
@@ -446,13 +518,16 @@ export function Topo({
     allTrails,
     parkClusters,
     territoryTracks,
+    rockPins,
     claimedIds,
     fraction,
     track,
     native,
+    liveMode,
     userCoord,
     onSelectTrail,
     onSelectPark,
+    onSelectRockPin,
     zoomVer,
   ]);
 
@@ -565,9 +640,11 @@ export function Topo({
 export function Profile({
   trail,
   progress,
+  dark = false,
 }: {
   trail: Trail;
   progress?: number;
+  dark?: boolean;
 }) {
   const realElev =
     Array.isArray(trail.elevation_profile) && trail.elevation_profile.length >= 3
@@ -601,10 +678,26 @@ export function Profile({
       ? Math.min(pts.length - 1, Math.round(clamped * (pts.length - 1)))
       : -1;
   const dot = dotIdx >= 0 ? pts[dotIdx] : null;
+  const walkedPts = dotIdx >= 1 ? pts.slice(0, dotIdx + 1) : [];
+  const walkedD = walkedPts.length >= 2 ? smoothPath(walkedPts) : "";
+  const walkedFillD =
+    walkedPts.length >= 2
+      ? `${walkedD} L${walkedPts[walkedPts.length - 1][0].toFixed(1)},70 L0,70 Z`
+      : "";
   const startFt = realElev ? realElev[0] : null;
   const peakFt = realElev
     ? Math.max(...realElev)
     : trail.summit_elevation_ft ?? null;
+  const curFt =
+    realElev && dotIdx >= 0
+      ? realElev[Math.min(realElev.length - 1, dotIdx)]
+      : null;
+  const remGainFt =
+    clamped !== undefined
+      ? Math.max(0, Math.round(trail.elevation_gain_ft * (1 - clamped)))
+      : null;
+  const subtleColor = dark ? "#d9e2d8" : "#647063";
+  const accentColor = dark ? "#F6D06B" : sienna;
 
   return (
     <View style={{ gap: 6 }}>
@@ -616,8 +709,20 @@ export function Profile({
       >
         <Defs>
           <SvgGradient id="elevFill" x1="0" y1="0" x2="0" y2="1">
-            <Stop offset="0%" stopColor={gold} stopOpacity={0.42} />
+            <Stop offset="0%" stopColor={gold} stopOpacity={dark ? 0.52 : 0.42} />
             <Stop offset="100%" stopColor={gold} stopOpacity={0.04} />
+          </SvgGradient>
+          <SvgGradient id="elevDim" x1="0" y1="0" x2="0" y2="1">
+            <Stop
+              offset="0%"
+              stopColor={dark ? cream : pine}
+              stopOpacity={dark ? 0.16 : 0.1}
+            />
+            <Stop
+              offset="100%"
+              stopColor={dark ? cream : pine}
+              stopOpacity={0.01}
+            />
           </SvgGradient>
         </Defs>
         {[18, 40, 62].map((y) => (
@@ -627,46 +732,80 @@ export function Profile({
             y1={y}
             x2="300"
             y2={y}
-            stroke="#1a3326"
-            strokeOpacity={0.08}
+            stroke={dark ? cream : pine}
+            strokeOpacity={dark ? 0.14 : 0.08}
             strokeDasharray="3 4"
             strokeWidth={1}
           />
         ))}
-        {!!fillD && <Path d={fillD} fill="url(#elevFill)" />}
+        {!!fillD && (
+          <Path
+            d={fillD}
+            fill={clamped !== undefined ? "url(#elevDim)" : "url(#elevFill)"}
+          />
+        )}
         {!!strokeD && (
           <Path
             d={strokeD}
-            stroke={gold}
+            stroke={clamped !== undefined ? (dark ? "#d9e2d880" : "#1a332645") : gold}
             fill="none"
-            strokeWidth={2.5}
+            strokeWidth={clamped !== undefined ? 2 : 2.5}
+            strokeDasharray={clamped !== undefined ? "4 4" : undefined}
             strokeLinecap="round"
             strokeLinejoin="round"
           />
         )}
+        {!!walkedFillD && <Path d={walkedFillD} fill="url(#elevFill)" />}
+        {!!walkedD && (
+          <>
+            <Path
+              d={walkedD}
+              stroke="#F2C14E"
+              strokeOpacity={0.45}
+              fill="none"
+              strokeWidth={6}
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            />
+            <Path
+              d={walkedD}
+              stroke="#FFF5D6"
+              fill="none"
+              strokeWidth={2.4}
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            />
+          </>
+        )}
         {dot && (
           <>
-            <Circle cx={dot[0]} cy={dot[1]} r={7} fill="#d4a02448" />
+            <Circle cx={dot[0]} cy={dot[1]} r={9} fill="#F2C14E55" />
             <Circle
               cx={dot[0]}
               cy={dot[1]}
-              r={3.8}
-              fill={gold}
-              stroke={pine}
-              strokeWidth={1.6}
+              r={4.2}
+              fill="#FFF7DC"
+              stroke={gold}
+              strokeWidth={2}
             />
           </>
         )}
       </Svg>
-      {(startFt != null || peakFt != null) && (
+      {(startFt != null || peakFt != null || curFt != null) && (
         <View style={{ flexDirection: "row", justifyContent: "space-between" }}>
-          <Text style={{ fontFamily: ui, fontSize: 10.5, color: "#647063" }}>
-            {startFt != null ? `Start ${startFt.toLocaleString()} ft` : "Trailhead"}
+          <Text style={{ fontFamily: ui, fontSize: 10.5, color: subtleColor }}>
+            {curFt != null
+              ? `Now ${curFt.toLocaleString()} ft`
+              : startFt != null
+                ? `Start ${startFt.toLocaleString()} ft`
+                : "Trailhead"}
           </Text>
-          <Text style={{ fontFamily: ui, fontSize: 10.5, color: sienna }}>
-            +{trail.elevation_gain_ft.toLocaleString()} ft gain
+          <Text style={{ fontFamily: ui, fontSize: 10.5, color: accentColor }}>
+            {remGainFt != null
+              ? `${remGainFt.toLocaleString()} ft climb left`
+              : `+${trail.elevation_gain_ft.toLocaleString()} ft gain`}
           </Text>
-          <Text style={{ fontFamily: ui, fontSize: 10.5, color: "#647063" }}>
+          <Text style={{ fontFamily: ui, fontSize: 10.5, color: subtleColor }}>
             {peakFt != null ? `High ${peakFt.toLocaleString()} ft` : ""}
           </Text>
         </View>

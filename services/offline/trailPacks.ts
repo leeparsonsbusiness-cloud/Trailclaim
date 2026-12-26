@@ -1,10 +1,12 @@
-import type { Trail } from "../../types/schema";
+import type { RockHuntItem, Trail } from "../../types/schema";
 import { gpsRoute, type Point } from "../../data/hikes";
 import { supabase } from "../supabase/client";
 import { saveAndVerifyHike } from "../supabase/dataService";
+import { fetchTrailWeather, type TrailWeather } from "../weather/openMeteo";
 import {
   deleteNativeTilePack,
   downloadNativeTilePack,
+  type NativePackProgress,
 } from "./nativePack";
 import {
   deletePackRecord,
@@ -16,14 +18,24 @@ import {
   saveQueuedHike,
 } from "./offlineDb";
 
+export interface OfflineDownloadProgress extends NativePackProgress {
+  stage: string;
+}
+
 export interface OfflineTrailPack {
   trailId: string;
   kind: "trail" | "park";
   name: string;
+  parkId?: string;
   distanceMi: number;
   elevationGainFt: number;
   summitElevationFt: number | null;
   elevationProfile: number[];
+  rockHunt?: RockHuntItem[];
+  geologyUnit?: string | null;
+  geologyAge?: string | null;
+  weatherSnapshot?: TrailWeather | null;
+  tileCount?: number;
   packSizeMb: number;
   downloadedAt: number;
   nativePackId: string | null;
@@ -72,27 +84,66 @@ function boundsForPoints(
 
 export async function downloadTrailPack(
   trail: Trail,
-  onProgress?: (percent: number) => void,
+  onProgress?: (progress: OfflineDownloadProgress) => void,
 ): Promise<{ pack?: OfflineTrailPack; error?: string }> {
   const coords = trail.route_coords?.length ? trail.route_coords : gpsRoute(trail);
   const bounds = boundsForPoints(coords, 0.014);
+  const headCoord: Point =
+    trail.head_lng != null && trail.head_lat != null
+      ? [trail.head_lng, trail.head_lat]
+      : coords[0] ?? [-118.12, 34.24];
+
+  onProgress?.({
+    percent: 4,
+    completedTiles: 0,
+    requiredTiles: 0,
+    sizeMb: 0,
+    stage: "Downloading USGS topo tiles...",
+  });
+
   const nativeRes = await downloadNativeTilePack(
     trail.id,
     trail.name,
     bounds,
     15,
-    onProgress,
+    (p) =>
+      onProgress?.({
+        ...p,
+        percent: Math.min(92, Math.max(5, Math.round(p.percent * 0.92))),
+        stage:
+          p.requiredTiles > 0
+            ? `Caching ${p.completedTiles}/${p.requiredTiles} topo tiles...`
+            : "Downloading USGS topo tiles...",
+      }),
   );
   if (nativeRes.error) return { error: nativeRes.error };
+
+  onProgress?.({
+    percent: 95,
+    completedTiles: nativeRes.tileCount,
+    requiredTiles: nativeRes.tileCount,
+    sizeMb: nativeRes.sizeMb || Number(trail.offline_pack_mb ?? 4.2),
+    stage: "Caching 48h forecast & rock hunt...",
+  });
+
+  const weatherSnapshot = await fetchTrailWeather(`trail:${trail.id}`, headCoord).catch(
+    () => null,
+  );
 
   const pack: OfflineTrailPack = {
     trailId: trail.id,
     kind: "trail",
     name: trail.name,
+    parkId: trail.park_id,
     distanceMi: trail.distance_mi,
     elevationGainFt: trail.elevation_gain_ft,
     summitElevationFt: trail.summit_elevation_ft ?? null,
     elevationProfile: trail.elevation_profile ?? [],
+    rockHunt: trail.rock_hunt ?? [],
+    geologyUnit: trail.geology_unit ?? null,
+    geologyAge: trail.geology_age ?? null,
+    weatherSnapshot,
+    tileCount: nativeRes.tileCount,
     packSizeMb: nativeRes.sizeMb || Number(trail.offline_pack_mb ?? 4.2),
     downloadedAt: Date.now(),
     nativePackId: nativeRes.packId,
@@ -107,6 +158,14 @@ export async function downloadTrailPack(
     metadataJson: JSON.stringify(pack),
   });
 
+  onProgress?.({
+    percent: 100,
+    completedTiles: nativeRes.tileCount,
+    requiredTiles: nativeRes.tileCount,
+    sizeMb: pack.packSizeMb,
+    stage: "Offline Ready",
+  });
+
   return { pack };
 }
 
@@ -114,7 +173,7 @@ export async function downloadParkPack(
   parkId: string,
   parkName: string,
   parkTrails: Trail[],
-  onProgress?: (percent: number) => void,
+  onProgress?: (progress: OfflineDownloadProgress) => void,
 ): Promise<{ pack?: OfflineTrailPack; error?: string }> {
   const allPts = parkTrails.flatMap((t) =>
     t.route_coords?.length ? t.route_coords : gpsRoute(t),
@@ -122,12 +181,29 @@ export async function downloadParkPack(
   if (!allPts.length) return { error: "No trails loaded for this park yet." };
   const bounds = boundsForPoints(allPts, 0.02);
   const key = `park:${parkId}`;
+
+  onProgress?.({
+    percent: 4,
+    completedTiles: 0,
+    requiredTiles: 0,
+    sizeMb: 0,
+    stage: `Downloading ${parkName} topo tiles...`,
+  });
+
   const nativeRes = await downloadNativeTilePack(
     key,
     `${parkName} (All Trails)`,
     bounds,
     14,
-    onProgress,
+    (p) =>
+      onProgress?.({
+        ...p,
+        percent: Math.min(95, Math.max(5, Math.round(p.percent * 0.95))),
+        stage:
+          p.requiredTiles > 0
+            ? `Caching ${p.completedTiles}/${p.requiredTiles} park tiles...`
+            : `Downloading ${parkName} tiles...`,
+      }),
   );
   if (nativeRes.error) return { error: nativeRes.error };
 
@@ -135,10 +211,12 @@ export async function downloadParkPack(
     trailId: key,
     kind: "park",
     name: `${parkName} · Whole Park`,
+    parkId,
     distanceMi: parkTrails.reduce((acc, t) => acc + t.distance_mi, 0),
     elevationGainFt: 0,
     summitElevationFt: null,
     elevationProfile: [],
+    tileCount: nativeRes.tileCount,
     packSizeMb: nativeRes.sizeMb || 18.5,
     downloadedAt: Date.now(),
     nativePackId: nativeRes.packId,
@@ -151,6 +229,14 @@ export async function downloadParkPack(
     sizeMb: pack.packSizeMb,
     downloadedAt: pack.downloadedAt,
     metadataJson: JSON.stringify(pack),
+  });
+
+  onProgress?.({
+    percent: 100,
+    completedTiles: nativeRes.tileCount,
+    requiredTiles: nativeRes.tileCount,
+    sizeMb: pack.packSizeMb,
+    stage: "Offline Ready",
   });
 
   return { pack };

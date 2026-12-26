@@ -15,6 +15,9 @@ import Check from "lucide-react-native/icons/check";
 import Compass from "lucide-react-native/icons/compass";
 import ImageIcon from "lucide-react-native/icons/image";
 import Lock from "lucide-react-native/icons/lock";
+import List from "lucide-react-native/icons/list";
+import MapIcon from "lucide-react-native/icons/map";
+import MapPin from "lucide-react-native/icons/map-pin";
 import Scan from "lucide-react-native/icons/scan-line";
 import Share2 from "lucide-react-native/icons/share-2";
 import Sparkles from "lucide-react-native/icons/sparkles";
@@ -25,6 +28,7 @@ import WifiOff from "lucide-react-native/icons/wifi-off";
 import { Hub, Props, stamp } from "../components/Hub";
 import { Brand } from "../components/Brand";
 import { s, Button, Mineral, shortParkName } from "../components/Field";
+import { Topo } from "../components/Topo";
 import { exportCard } from "../components/exportCard";
 import { pine, gold, cream, sienna, serif, ui, mono } from "../theme/tokens";
 import { useTrailclaimStore } from "../data/Journal";
@@ -42,9 +46,18 @@ import {
   saveRockSpecimen,
   sendDirectMessage,
   updateRockNotes,
+  upsertPublicShare,
   type RockIdentifyResponse,
 } from "../services/supabase/dataService";
-import type { OfflineRockQueueItem, RockSpecimen } from "../types/schema";
+import {
+  buildPublicShareUrl,
+  shareOrCopyLink,
+} from "../services/share/publicLinks";
+import type {
+  OfflineRockQueueItem,
+  RockMapPin,
+  RockSpecimen,
+} from "../types/schema";
 import { playSfx } from "../services/audio/soundscape";
 
 export const lock = "Your personal field collection — saved forever.";
@@ -121,11 +134,16 @@ export function RocksScreen(p: Props) {
   const [scanHint, setScanHint] = useState<string | null>(null);
   const [offlineQueue, setOfflineQueue] = useState<OfflineRockQueueItem[]>([]);
 
-  // Rock Detail & 4:5 Shareable Discovery Card state
+  // Rock Detail, Trophy Map & 4:5 Shareable Discovery Card state
+  const [trophyView, setTrophyView] = useState<"list" | "map">("list");
+  const [selectedMapRockId, setSelectedMapRockId] = useState<string | null>(
+    null,
+  );
   const [inspectRock, setInspectRock] = useState<RockSpecimen | null>(null);
   const [editNotes, setEditNotes] = useState("");
   const [shareOpen, setShareOpen] = useState(false);
   const [shareNote, setShareNote] = useState("");
+  const [publicLinkBusy, setPublicLinkBusy] = useState(false);
   const [sharingCardRock, setSharingCardRock] = useState<RockSpecimen | null>(
     null,
   );
@@ -146,6 +164,39 @@ export function RocksScreen(p: Props) {
       ).length,
     [activeCatalog, rocks],
   );
+
+  const guideDiscoveredCount = useMemo(
+    () =>
+      guideCatalog.specimens.filter((spec) =>
+        rocks.some((r) => matchesFieldSpecimen(r.rock_name, spec)),
+      ).length,
+    [guideCatalog, rocks],
+  );
+
+  const pinnedRocks = useMemo<RockMapPin[]>(
+    () =>
+      rocks
+        .filter(
+          (r): r is RockSpecimen & { exact_lat: number; exact_lng: number } =>
+            r.exact_lat != null && r.exact_lng != null,
+        )
+        .map((r) => ({
+          id: r.id,
+          name: r.rock_name,
+          rarity: r.rarity || "Common",
+          lng: r.exact_lng,
+          lat: r.exact_lat,
+          photoUri: r.photo_path,
+          observedAt: r.observed_at,
+        })),
+    [rocks],
+  );
+
+  const selectedMapRock = useMemo(() => {
+    if (!pinnedRocks.length) return null;
+    const id = selectedMapRockId ?? pinnedRocks[0].id;
+    return rocks.find((r) => r.id === id) ?? null;
+  }, [pinnedRocks, selectedMapRockId, rocks]);
 
   async function reloadQueue() {
     setOfflineQueue(await listOfflineRockQueue());
@@ -306,6 +357,51 @@ export function RocksScreen(p: Props) {
         setShareNote("");
       }, 900);
     }
+  }
+
+  async function handleSharePublicRockLink(rock: RockSpecimen) {
+    if (!user) return;
+    playSfx("tap");
+    setPublicLinkBusy(true);
+    setShareNote("");
+    const slug = `rock-${rock.id.slice(0, 8).toLowerCase()}`;
+    const saved = await upsertPublicShare({
+      slug,
+      kind: "rock",
+      ownerId: user.id,
+      payload: {
+        rock_name: rock.rock_name,
+        rarity: rock.rarity || "Common",
+        category: rock.category || null,
+        confidence: rock.confidence ?? null,
+        geology_unit: rock.geology_unit || null,
+        geology_age: rock.geology_age || null,
+        geology_note: rock.geology_note || null,
+        fuzzed_zone: rock.fuzzed_zone || shortParkName(activePark.name),
+        photo_path: rock.photo_path || null,
+        observed_at: rock.observed_at,
+        finder_name: profile?.display_name || "Trailclaim Hiker",
+        finder_handle: profile?.handle || null,
+      },
+    });
+    setPublicLinkBusy(false);
+    if (saved.error) {
+      setShareNote(saved.error);
+      return;
+    }
+    const url = buildPublicShareUrl(slug);
+    const out = await shareOrCopyLink({
+      title: `${rock.rock_name} — Trailclaim Discovery`,
+      message: `Found ${rock.rock_name} (${rock.rarity || "Field Find"}) on Trailclaim`,
+      url,
+    });
+    setShareNote(
+      out.status === "copied"
+        ? "Public rock card link copied! (Exact GPS stays private)"
+        : out.status === "shared"
+          ? "Public rock link shared!"
+          : `Public link: ${out.url}`,
+    );
   }
 
   async function handleExportRockCard(rock: RockSpecimen) {
@@ -983,8 +1079,25 @@ export function RocksScreen(p: Props) {
             </View>
 
             {shareOpen && (
-              <View style={s.box}>
-                <Text style={s.label}>Send Specimen Card to a Friend</Text>
+              <View style={[s.box, { gap: 9 }]}>
+                <Text style={s.label}>Share Specimen Card</Text>
+                <Button
+                  name={
+                    publicLinkBusy
+                      ? "Creating Public Link..."
+                      : "Copy / Share Public Web Link"
+                  }
+                  icon={<Share2 size={15} color={pine} />}
+                  color={gold}
+                  disabled={publicLinkBusy}
+                  on={() => void handleSharePublicRockLink(inspectRock)}
+                />
+                <Text style={[s.small, { fontSize: 11 }]}>
+                  Shows your specimen photo & geology notes — exact GPS spot
+                  stays 100% private.
+                </Text>
+                <View style={s.line} />
+                <Text style={s.kicker}>OR SEND IN CAMPFIRE CHAT</Text>
                 {!acceptedFriends.length ? (
                   <View style={{ gap: 8 }}>
                     <Text style={s.small}>
@@ -993,7 +1106,7 @@ export function RocksScreen(p: Props) {
                     </Text>
                     <Button
                       name="Open Campfire Friends"
-                      color={gold}
+                      color={pine}
                       on={() => p.navigate?.("Campfire")}
                     />
                   </View>
@@ -1002,7 +1115,7 @@ export function RocksScreen(p: Props) {
                     <Button
                       key={f.id}
                       name={`Send to ${f.other_profile.display_name}`}
-                      color={gold}
+                      color={pine}
                       on={() =>
                         void handleShareRockDm(
                           f.other_profile.id,
@@ -1041,130 +1154,298 @@ export function RocksScreen(p: Props) {
               </View>
             </View>
 
-            <Text style={s.small}>
-              Unlock every local specimen in {activeCatalog.label} by scanning
-              rocks on the trail.
-            </Text>
-
-            {/* Regional Locked Silhouette -> Unlocked Gold Card Grid */}
-            <View style={[s.row, { flexWrap: "wrap", alignItems: "stretch" }]}>
-              {activeCatalog.specimens.map((spec) => {
-                const matched = rocks.find((r) =>
-                  matchesFieldSpecimen(r.rock_name, spec),
-                );
+            {/* List | My Finds Map Segmented Toggle (4a) */}
+            <View
+              style={{
+                flexDirection: "row",
+                backgroundColor: "#e8e3d6",
+                borderRadius: 16,
+                padding: 4,
+                gap: 4,
+              }}
+            >
+              {(
+                [
+                  ["list", "Specimen List", List],
+                  ["map", `My Finds Map (${pinnedRocks.length})`, MapIcon],
+                ] as const
+              ).map(([key, lbl, Icon]) => {
+                const on = trophyView === key;
                 return (
                   <Pressable
-                    key={spec.name}
+                    key={key}
                     accessibilityRole="button"
+                    accessibilityLabel={lbl}
                     onPress={() => {
                       playSfx("tap");
-                      if (matched) {
-                        setInspectRock(matched);
-                        setEditNotes(matched.notes ?? "");
-                        setShareOpen(false);
-                      } else {
-                        setScanHint(spec.name);
-                        setTab(0);
-                      }
+                      setTrophyView(key);
                     }}
-                    style={[
-                      s.box,
-                      {
-                        flexBasis: "47%",
-                        flexGrow: 1,
-                        maxWidth: "48.6%",
-                        backgroundColor: matched ? "#fffdf6" : "#f2ede2",
-                        borderColor: matched ? gold : "#1a33261a",
-                        borderWidth: matched ? 2 : 1,
-                        gap: 6,
-                      },
-                    ]}
+                    style={{
+                      flex: 1,
+                      minHeight: 38,
+                      borderRadius: 13,
+                      backgroundColor: on ? pine : "transparent",
+                      flexDirection: "row",
+                      alignItems: "center",
+                      justifyContent: "center",
+                      gap: 6,
+                    }}
                   >
-                    <View style={s.between}>
-                      <View style={{ opacity: matched ? 1 : 0.34 }}>
-                        <Mineral
-                          name={spec.name}
-                          size={46}
-                          photoUri={matched?.photo_path ?? undefined}
-                        />
-                      </View>
-                      {matched ? (
-                        <View
-                          style={{
-                            width: 24,
-                            height: 24,
-                            borderRadius: 12,
-                            backgroundColor: gold,
-                            alignItems: "center",
-                            justifyContent: "center",
-                          }}
-                        >
-                          <Check size={14} color={pine} strokeWidth={3} />
-                        </View>
-                      ) : (
-                        <Lock size={15} color="#7c877c" />
-                      )}
-                    </View>
+                    <Icon size={14} color={on ? gold : pine} />
                     <Text
-                      style={[
-                        s.label,
-                        { color: matched ? pine : "#5a665a", fontSize: 13 },
-                      ]}
-                      numberOfLines={1}
+                      style={{
+                        fontFamily: ui,
+                        fontSize: 12.5,
+                        color: on ? cream : pine,
+                      }}
                     >
-                      {spec.name}
-                    </Text>
-                    <Text
-                      style={[s.small, { fontSize: 10.5 }]}
-                      numberOfLines={1}
-                    >
-                      {matched ? "Tap to inspect & share" : `Scan to unlock · ${spec.rarity}`}
+                      {lbl}
                     </Text>
                   </Pressable>
                 );
               })}
             </View>
 
-            <View style={s.line} />
-            <Text style={s.sub}>Your Logged Finds ({rocks.length})</Text>
-            {!rocks.length ? (
-              <View style={s.box}>
-                <Text style={s.label}>Start Your Collection Today</Text>
-                <Text style={s.small}>
-                  Scan any rock on your next walk—or test the scanner right now
-                  on a pebble outside—to earn your first 4:5 Rock Discovery Card.
-                </Text>
-                <View style={s.row}>
-                  <Button
-                    name="Open Scanner"
-                    icon={<Camera size={16} color={pine} />}
-                    color={gold}
-                    style={{ flex: 1 }}
-                    on={() => setTab(0)}
+            {trophyView === "map" ? (
+              <View style={{ gap: 12 }}>
+                <View
+                  style={{
+                    height: 320,
+                    borderRadius: 18,
+                    overflow: "hidden",
+                    borderWidth: 1.5,
+                    borderColor: "#1a332626",
+                  }}
+                >
+                  <Topo
+                    rockPins={pinnedRocks}
+                    onSelectRockPin={(id) => {
+                      playSfx("tap");
+                      setSelectedMapRockId(id);
+                    }}
+                    interactive
+                    full={false}
+                    showUserLocation={false}
                   />
-                  <Button
-                    name="Find a Trail"
-                    icon={<Compass size={16} color={cream} />}
-                    style={{ flex: 1 }}
-                    on={() => p.navigate?.("Trailhead")}
-                  />
+                  <View
+                    style={{
+                      position: "absolute",
+                      top: 10,
+                      left: 10,
+                      backgroundColor: "#142a1fe8",
+                      borderRadius: 14,
+                      paddingHorizontal: 10,
+                      paddingVertical: 5,
+                      flexDirection: "row",
+                      alignItems: "center",
+                      gap: 5,
+                    }}
+                  >
+                    <MapPin size={12} color={gold} />
+                    <Text style={{ fontFamily: ui, fontSize: 10.5, color: cream }}>
+                      Private Discovery Map · Visible Only to You
+                    </Text>
+                  </View>
                 </View>
-              </View>
-            ) : (
-              <View style={[s.row, { flexWrap: "wrap", alignItems: "stretch" }]}>
-                {rocks.map((item) => (
-                  <Sample
-                    key={item.id}
-                    item={item}
+
+                {selectedMapRock ? (
+                  <Pressable
+                    accessibilityRole="button"
                     onPress={() => {
                       playSfx("tap");
-                      setInspectRock(item);
-                      setEditNotes(item.notes ?? "");
+                      setInspectRock(selectedMapRock);
+                      setEditNotes(selectedMapRock.notes ?? "");
                       setShareOpen(false);
                     }}
-                  />
-                ))}
+                    style={[
+                      s.box,
+                      s.row,
+                      {
+                        borderColor: gold,
+                        borderWidth: 1.5,
+                        gap: 12,
+                      },
+                    ]}
+                  >
+                    <Mineral
+                      name={selectedMapRock.rock_name}
+                      size={56}
+                      photoUri={selectedMapRock.photo_path ?? undefined}
+                    />
+                    <View style={{ flex: 1, gap: 3 }}>
+                      <Text style={[s.kicker, { fontSize: 9.5 }]}>
+                        {(selectedMapRock.rarity || "COMMON").toUpperCase()} ·
+                        EXACT PIN SAVED
+                      </Text>
+                      <Text style={s.label}>{selectedMapRock.rock_name}</Text>
+                      <Text style={s.small} numberOfLines={1}>
+                        {selectedMapRock.geology_unit ||
+                          selectedMapRock.fuzzed_zone ||
+                          "Field discovery"}{" "}
+                        ·{" "}
+                        {new Date(
+                          selectedMapRock.observed_at,
+                        ).toLocaleDateString()}
+                      </Text>
+                      <Text
+                        style={[s.small, { color: sienna, fontSize: 11.5 }]}
+                      >
+                        Tap to inspect & share →
+                      </Text>
+                    </View>
+                  </Pressable>
+                ) : (
+                  <View style={s.box}>
+                    <Text style={s.label}>No Geotagged Finds Yet</Text>
+                    <Text style={s.small}>
+                      Scan any rock on the trail with iPhone GPS enabled to pin
+                      its exact location privately on your personal Topo map.
+                      Friends and public links never see your secret spots.
+                    </Text>
+                    <Button
+                      name="Open Rock Scanner"
+                      icon={<Camera size={16} color={pine} />}
+                      color={gold}
+                      on={() => setTab(0)}
+                    />
+                  </View>
+                )}
               </View>
+            ) : (
+              <>
+                <Text style={s.small}>
+                  Unlock every local specimen in {activeCatalog.label} by
+                  scanning rocks on the trail.
+                </Text>
+
+                {/* Regional Locked Silhouette -> Unlocked Gold Card Grid */}
+                <View
+                  style={[s.row, { flexWrap: "wrap", alignItems: "stretch" }]}
+                >
+                  {activeCatalog.specimens.map((spec) => {
+                    const matched = rocks.find((r) =>
+                      matchesFieldSpecimen(r.rock_name, spec),
+                    );
+                    return (
+                      <Pressable
+                        key={spec.name}
+                        accessibilityRole="button"
+                        onPress={() => {
+                          playSfx("tap");
+                          if (matched) {
+                            setInspectRock(matched);
+                            setEditNotes(matched.notes ?? "");
+                            setShareOpen(false);
+                          } else {
+                            setScanHint(spec.name);
+                            setTab(0);
+                          }
+                        }}
+                        style={[
+                          s.box,
+                          {
+                            flexBasis: "47%",
+                            flexGrow: 1,
+                            maxWidth: "48.6%",
+                            backgroundColor: matched ? "#fffdf6" : "#f2ede2",
+                            borderColor: matched ? gold : "#1a33261a",
+                            borderWidth: matched ? 2 : 1,
+                            gap: 6,
+                          },
+                        ]}
+                      >
+                        <View style={s.between}>
+                          <View style={{ opacity: matched ? 1 : 0.34 }}>
+                            <Mineral
+                              name={spec.name}
+                              size={46}
+                              photoUri={matched?.photo_path ?? undefined}
+                            />
+                          </View>
+                          {matched ? (
+                            <View
+                              style={{
+                                width: 24,
+                                height: 24,
+                                borderRadius: 12,
+                                backgroundColor: gold,
+                                alignItems: "center",
+                                justifyContent: "center",
+                              }}
+                            >
+                              <Check size={14} color={pine} strokeWidth={3} />
+                            </View>
+                          ) : (
+                            <Lock size={15} color="#7c877c" />
+                          )}
+                        </View>
+                        <Text
+                          style={[
+                            s.label,
+                            { color: matched ? pine : "#5a665a", fontSize: 13 },
+                          ]}
+                          numberOfLines={1}
+                        >
+                          {spec.name}
+                        </Text>
+                        <Text
+                          style={[s.small, { fontSize: 10.5 }]}
+                          numberOfLines={1}
+                        >
+                          {matched
+                            ? "Tap to inspect & share"
+                            : `Scan to unlock · ${spec.rarity}`}
+                        </Text>
+                      </Pressable>
+                    );
+                  })}
+                </View>
+
+                <View style={s.line} />
+                <Text style={s.sub}>Your Logged Finds ({rocks.length})</Text>
+                {!rocks.length ? (
+                  <View style={s.box}>
+                    <Text style={s.label}>Start Your Collection Today</Text>
+                    <Text style={s.small}>
+                      Scan any rock on your next walk—or test the scanner right
+                      now on a pebble outside—to earn your first 4:5 Rock
+                      Discovery Card.
+                    </Text>
+                    <View style={s.row}>
+                      <Button
+                        name="Open Scanner"
+                        icon={<Camera size={16} color={pine} />}
+                        color={gold}
+                        style={{ flex: 1 }}
+                        on={() => setTab(0)}
+                      />
+                      <Button
+                        name="Find a Trail"
+                        icon={<Compass size={16} color={cream} />}
+                        style={{ flex: 1 }}
+                        on={() => p.navigate?.("Trailhead")}
+                      />
+                    </View>
+                  </View>
+                ) : (
+                  <View
+                    style={[s.row, { flexWrap: "wrap", alignItems: "stretch" }]}
+                  >
+                    {rocks.map((item) => (
+                      <Sample
+                        key={item.id}
+                        item={item}
+                        onPress={() => {
+                          playSfx("tap");
+                          setInspectRock(item);
+                          setEditNotes(item.notes ?? "");
+                          setShareOpen(false);
+                        }}
+                      />
+                    ))}
+                  </View>
+                )}
+              </>
             )}
           </>
         ))}
@@ -1220,9 +1501,89 @@ export function RocksScreen(p: Props) {
             })}
           </ScrollView>
 
-          <Text style={[s.small, { color: pine }]}>
-            Formation: {guideCatalog.formation}
-          </Text>
+          {/* Per-Park Rock Collection Mastery Bar (4a) */}
+          {(() => {
+            const totalSpecs = Math.max(1, guideCatalog.specimens.length);
+            const pct = Math.round((guideDiscoveredCount / totalSpecs) * 100);
+            const mastered = guideDiscoveredCount >= totalSpecs;
+            return (
+              <View
+                style={[
+                  s.box,
+                  {
+                    backgroundColor: mastered ? "#142a1f" : "#fffcf5",
+                    borderColor: mastered ? gold : "#1a332620",
+                    gap: 8,
+                  },
+                ]}
+              >
+                <View style={s.between}>
+                  <View style={{ flex: 1 }}>
+                    <Text
+                      style={[
+                        s.kicker,
+                        { color: mastered ? gold : sienna, fontSize: 9.5 },
+                      ]}
+                    >
+                      PARK ROCK MASTERY
+                    </Text>
+                    <Text
+                      style={[
+                        s.label,
+                        { color: mastered ? cream : pine, fontSize: 14 },
+                      ]}
+                    >
+                      {guideDiscoveredCount} / {totalSpecs} specimens found in{" "}
+                      {guideCatalog.label}
+                    </Text>
+                  </View>
+                  <View
+                    style={{
+                      backgroundColor: mastered ? gold : pine,
+                      borderRadius: 12,
+                      paddingHorizontal: 10,
+                      paddingVertical: 5,
+                    }}
+                  >
+                    <Text
+                      style={{
+                        fontFamily: mono,
+                        fontSize: 11.5,
+                        color: mastered ? pine : gold,
+                      }}
+                    >
+                      {mastered ? "MASTER ★" : `${pct}%`}
+                    </Text>
+                  </View>
+                </View>
+                <View
+                  style={{
+                    height: 7,
+                    borderRadius: 6,
+                    backgroundColor: mastered ? "#ffffff24" : "#e8e3d6",
+                    overflow: "hidden",
+                  }}
+                >
+                  <View
+                    style={{
+                      height: "100%",
+                      width: `${Math.min(100, pct)}%`,
+                      backgroundColor: gold,
+                      borderRadius: 6,
+                    }}
+                  />
+                </View>
+                <Text
+                  style={[
+                    s.small,
+                    { color: mastered ? "#d5e4d6" : pine, fontSize: 11.5 },
+                  ]}
+                >
+                  Formation: {guideCatalog.formation}
+                </Text>
+              </View>
+            );
+          })()}
 
           {guideCatalog.specimens.map((m) => {
             const matched = rocks.find((r) =>

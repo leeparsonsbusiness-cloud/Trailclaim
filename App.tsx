@@ -6,6 +6,8 @@ import {
   ImageBackground,
   BackHandler,
   ActivityIndicator,
+  Linking,
+  Platform,
   useWindowDimensions,
 } from "react-native";
 import { SafeAreaProvider, SafeAreaView } from "react-native-safe-area-context";
@@ -21,19 +23,66 @@ import { findBiome, type Biome } from "./data/biomes";
 import { AuthOnboardingGate, OnboardingScreen } from "./screens/OnboardingScreen";
 import { HomeScreen } from "./screens/HomeScreen";
 import { Route, destinations } from "./screens/Destinations";
+import {
+  PublicShareScreen,
+  parsePublicUrl,
+  type PublicShareTarget,
+} from "./screens/PublicShare";
 
 const ONBOARDED_KEY = "trailclaim:biome_onboarded:v1";
+
+function initialWebPublicTarget(): PublicShareTarget | null {
+  if (Platform.OS === "web" && typeof window !== "undefined") {
+    return parsePublicUrl(window.location.search);
+  }
+  return null;
+}
+
+function clearWebQueryString() {
+  if (
+    Platform.OS === "web" &&
+    typeof window !== "undefined" &&
+    window.location?.search
+  ) {
+    try {
+      window.history.replaceState({}, "", window.location.pathname || "/");
+    } catch {
+      // Ignore in restricted iframe contexts
+    }
+  }
+}
 
 function TrailclaimShell() {
   const { user, profile, loading, updateProfile } = useAuth();
   const { livingBiome, parks, activePark, chooseActivePark } =
     useTrailclaimStore();
   const [biomeDone, setBiomeDone] = useState<boolean | null>(null);
+  const [publicTarget, setPublicTarget] = useState<PublicShareTarget | null>(
+    null,
+  );
   const [previewId, setPreviewId] = useState<string>();
   const [notifFriendId, setNotifFriendId] = useState<string>();
   const [notifTab, setNotifTab] = useState<number>();
   const [route, setRoute] = useState<Route>("Home");
   const [open, setOpen] = useState(false);
+
+  // Read URL query params after hydration (prevents Expo Web static SSR mismatch #418)
+  useEffect(() => {
+    if (Platform.OS === "web") {
+      const parsed = initialWebPublicTarget();
+      if (parsed) setPublicTarget(parsed);
+      return;
+    }
+    void Linking.getInitialURL().then((url) => {
+      const parsed = parsePublicUrl(url);
+      if (parsed) setPublicTarget(parsed);
+    });
+    const sub = Linking.addEventListener("url", (event) => {
+      const parsed = parsePublicUrl(event.url);
+      if (parsed) setPublicTarget(parsed);
+    });
+    return () => sub.remove();
+  }, []);
 
   // Always reset navigation cleanly to Home on sign-in or sign-out
   useEffect(() => {
@@ -101,6 +150,29 @@ function TrailclaimShell() {
       });
     }
     back();
+  }
+
+  // Public Share Cards & Browse Peek Mode BEFORE auth gate (zero login wall!)
+  if (publicTarget) {
+    return (
+      <SafeAreaView style={{ flex: 1, backgroundColor: cream }}>
+        <PublicShareScreen
+          target={publicTarget}
+          isSignedIn={Boolean(user)}
+          onSelectTarget={(next) => setPublicTarget(next)}
+          onOpenApp={() => {
+            const targetTrailId =
+              publicTarget.kind === "trail" ? publicTarget.trailId : undefined;
+            setPublicTarget(null);
+            clearWebQueryString();
+            if (user && targetTrailId) {
+              setPreviewId(targetTrailId);
+              setRoute("Trailhead");
+            }
+          }}
+        />
+      </SafeAreaView>
+    );
   }
 
   if (loading || biomeDone === null) {

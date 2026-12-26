@@ -8,6 +8,7 @@ import Flag from "lucide-react-native/icons/flag";
 import Castle from "lucide-react-native/icons/castle";
 import UserRound from "lucide-react-native/icons/user-round";
 import Settings from "lucide-react-native/icons/settings";
+import Share2 from "lucide-react-native/icons/share-2";
 import Crown from "lucide-react-native/icons/crown";
 import Volume2 from "lucide-react-native/icons/volume-2";
 import VolumeX from "lucide-react-native/icons/volume-x";
@@ -29,7 +30,13 @@ import {
   deleteHike,
   fetchFriendsLeaderboard,
   renameHike,
+  upsertPublicShare,
 } from "../services/supabase/dataService";
+import {
+  buildProfileShareSlug,
+  buildPublicShareUrl,
+  shareOrCopyLink,
+} from "../services/share/publicLinks";
 import { elapsed } from "../data/hikes";
 import { pine, gold, cream, sienna } from "../theme/tokens";
 import type { HikeRecord, LeaderboardEntry } from "../types/schema";
@@ -149,6 +156,8 @@ function ProfileScreen(p: Props) {
   } = useTrailclaimStore();
 
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [shareProfileBusy, setShareProfileBusy] = useState(false);
+  const [shareProfileNote, setShareProfileNote] = useState("");
   const [checklistDismissed, setChecklistDismissed] = useState(false);
 
   useEffect(() => {
@@ -179,6 +188,63 @@ function ProfileScreen(p: Props) {
     () => hikes.reduce((sum, h) => sum + h.distance_mi, 0),
     [hikes],
   );
+
+  const totalGainFt = useMemo(
+    () => hikes.reduce((sum, h) => sum + (h.elevation_gain_ft || 0), 0),
+    [hikes],
+  );
+
+  async function handleSharePublicProfile() {
+    if (!user || shareProfileBusy) return;
+    playSfx("tap");
+    setShareProfileBusy(true);
+    setShareProfileNote("");
+    const slug = buildProfileShareSlug(profile?.handle, user.id);
+    const saved = await upsertPublicShare({
+      slug,
+      kind: "profile",
+      ownerId: user.id,
+      payload: {
+        display_name:
+          profile?.display_name ||
+          (user.user_metadata?.display_name as string | undefined) ||
+          "Trailclaim Hiker",
+        handle: profile?.handle || null,
+        avatar_url: profile?.avatar_url || null,
+        home_biome: livingBiome.name,
+        active_park: activePark.name,
+        claimed_trails: claimedTrailIds.length,
+        total_hikes: hikes.length,
+        total_miles: Number(totalMiles.toFixed(1)),
+        total_gain_ft: Math.round(totalGainFt),
+        rock_count: rocks.length,
+        top_rocks: rocks.slice(0, 4).map((r) => ({
+          rock_name: r.rock_name,
+          rarity: r.rarity || "Common",
+          geology_unit: r.geology_unit || null,
+          photo_path: r.photo_path || null,
+        })),
+      },
+    });
+    setShareProfileBusy(false);
+    if (saved.error) {
+      setShareProfileNote(saved.error);
+      return;
+    }
+    const url = buildPublicShareUrl(slug);
+    const out = await shareOrCopyLink({
+      title: `${profile?.display_name || "Trailclaim Hiker"} on Trailclaim`,
+      message: `Check out my Trailclaim hiking territory & rock collection`,
+      url,
+    });
+    setShareProfileNote(
+      out.status === "copied"
+        ? "Public profile link copied! Anyone can view without logging in."
+        : out.status === "shared"
+          ? "Public profile link shared!"
+          : `Public profile link: ${out.url}`,
+    );
+  }
 
   async function pickAvatar() {
     const perm = await ImagePicker.requestMediaLibraryPermissionsAsync();
@@ -214,18 +280,54 @@ function ProfileScreen(p: Props) {
       {...p}
       kind="Profile"
       action={
-        <Pressable
-          accessibilityLabel="Settings"
-          onPress={() => {
-            playSfx("tap");
-            setSettingsOpen((v) => !v);
-          }}
-          style={{ backgroundColor: pine, padding: 10, borderRadius: 22 }}
-        >
-          <Settings color={cream} size={20} />
-        </Pressable>
+        <View style={[s.row, { gap: 8 }]}>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Share Public Profile"
+            disabled={shareProfileBusy}
+            onPress={() => void handleSharePublicProfile()}
+            style={{
+              backgroundColor: gold,
+              paddingHorizontal: 12,
+              minHeight: 40,
+              borderRadius: 22,
+              flexDirection: "row",
+              alignItems: "center",
+              gap: 5,
+              opacity: shareProfileBusy ? 0.6 : 1,
+            }}
+          >
+            <Share2 color={pine} size={16} />
+            <Text style={[s.label, { fontSize: 12 }]}>Share</Text>
+          </Pressable>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Settings"
+            onPress={() => {
+              playSfx("tap");
+              setSettingsOpen((v) => !v);
+            }}
+            style={{ backgroundColor: pine, padding: 10, borderRadius: 22 }}
+          >
+            <Settings color={cream} size={20} />
+          </Pressable>
+        </View>
       }
     >
+      {!!shareProfileNote && (
+        <View
+          style={[
+            s.box,
+            {
+              backgroundColor: "#fff8e8",
+              borderColor: gold,
+              paddingVertical: 10,
+            },
+          ]}
+        >
+          <Text style={[s.small, { color: pine }]}>{shareProfileNote}</Text>
+        </View>
+      )}
       <View style={[s.row, { gap: 14 }]}>
         <Pressable onPress={() => void pickAvatar()}>
           <Avatar
