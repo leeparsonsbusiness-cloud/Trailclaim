@@ -34,7 +34,12 @@ export const scene = (t: Trail) => {
         : biome.image;
   return { ...biome, image };
 };
-export const parkFor = (t: Trail) => parks.find((p) => p.id === t.park_id)!;
+export const parkFor = (t: Trail) =>
+  parks.find((p) => p.id === t.park_id) ?? {
+    id: t.park_id,
+    name: t.park_name || t.area_name || "Trailclaim Territory",
+    region: [t.city, t.state].filter(Boolean).join(", ") || "California",
+  };
 export const rockNames = [
   "Gneiss",
   "Granite",
@@ -104,14 +109,21 @@ const fallbackGpsRoutes: Record<string, Point[]> = {
 export const mapAttribution = angelesTrails.attribution;
 
 export function gpsRoute(t: Trail): Point[] {
+  if (t.route_coords && t.route_coords.length >= 2) {
+    return t.route_coords;
+  }
   const real = (
     angelesTrails.trails as unknown as Record<string, { coordinates: Point[] }>
   )[t.id];
-  return (
-    real?.coordinates ??
-    fallbackGpsRoutes[t.id] ??
-    (angelesTrails.trails["baden-powell"].coordinates as Point[])
-  );
+  if (real?.coordinates?.length) return real.coordinates;
+  if (fallbackGpsRoutes[t.id]?.length) return fallbackGpsRoutes[t.id];
+  if (t.head_lng != null && t.head_lat != null) {
+    return [
+      [t.head_lng, t.head_lat],
+      [t.head_lng + 0.004, t.head_lat + 0.004],
+    ];
+  }
+  return angelesTrails.trails["baden-powell"].coordinates as Point[];
 }
 
 // Normalized sample waypoints on illustrative terrain, never navigation data.

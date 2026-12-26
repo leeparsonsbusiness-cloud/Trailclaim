@@ -6,17 +6,33 @@ import {
   useState,
   type ReactNode,
 } from "react";
-import { AppState } from "react-native";
+import { AppState, Platform } from "react-native";
+import AsyncStorage from "@react-native-async-storage/async-storage";
 import type { User } from "@supabase/supabase-js";
 import { supabase, isSupabaseConfigured } from "./client";
 import { listPendingHikes } from "../offline/offlineDb";
 import { syncAllPendingHikes } from "../offline/trailPacks";
+import {
+  deleteMyAccountRemote,
+  identifyRockWithAi,
+  listOfflineRockQueue,
+  removeOfflineRockScan,
+  saveRockSpecimen,
+  uploadImageToBucket,
+} from "./dataService";
+import { registerPushToken } from "../notifications/push";
+import { setSoundscapeEnabled } from "../audio/soundscape";
+import type { UserProfile } from "../../types/schema";
+
+const PROFILE_CACHE_KEY = "trailclaim:cached_profile:v1";
 
 interface AuthState {
   configured: boolean;
   user: User | null;
+  profile: UserProfile | null;
   loading: boolean;
   pendingHikes: number;
+  pendingRocks: number;
   syncing: boolean;
   lastSyncNote: string;
   signIn: (email: string, password: string) => Promise<{ error?: string }>;
@@ -24,74 +40,220 @@ interface AuthState {
     email: string,
     password: string,
     displayName?: string,
+    handle?: string,
   ) => Promise<{ error?: string; needsConfirmation?: boolean }>;
+  signInWithApple: () => Promise<{ error?: string }>;
+  resetPassword: (email: string) => Promise<{ error?: string }>;
+  updateProfile: (patch: Partial<UserProfile>) => Promise<{ error?: string }>;
+  uploadAvatar: (localUri: string) => Promise<{ error?: string }>;
+  deleteAccount: () => Promise<{ error?: string }>;
   signOut: () => Promise<void>;
+  refreshProfile: () => Promise<void>;
   refreshQueue: () => Promise<void>;
   syncNow: () => Promise<void>;
 }
 
 const AuthContext = createContext<AuthState | null>(null);
 
-async function ensureProfileRow(user: User, displayName?: string) {
-  if (!supabase) return;
-  const fallbackName =
+function cleanHandle(raw: string, fallbackId: string): string {
+  const cleaned = raw
+    .trim()
+    .toLowerCase()
+    .replace(/^@/, "")
+    .replace(/[^a-z0-9_]+/g, "")
+    .slice(0, 20);
+  return cleaned.length >= 2 ? cleaned : `hiker_${fallbackId.slice(0, 5)}`;
+}
+
+async function ensureAndLoadProfile(
+  user: User,
+  displayName?: string,
+  preferredHandle?: string,
+): Promise<UserProfile | null> {
+  if (!supabase) return null;
+  const { data: existing } = await supabase
+    .from("profiles")
+    .select("*")
+    .eq("id", user.id)
+    .maybeSingle();
+
+  if (existing) {
+    const prof = existing as UserProfile;
+    setSoundscapeEnabled(prof.audio_enabled ?? true);
+    void AsyncStorage.setItem(PROFILE_CACHE_KEY, JSON.stringify(prof));
+    return prof;
+  }
+
+  const name =
     displayName?.trim() ||
     (typeof user.user_metadata?.display_name === "string"
       ? user.user_metadata.display_name
       : user.email?.split("@")[0] ?? "Trailclaim Hiker");
-  const handle = fallbackName
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, "")
-    .slice(0, 18);
-  await supabase.from("profiles").upsert(
-    {
-      id: user.id,
-      display_name: fallbackName,
-      handle: handle ? `${handle}_${user.id.slice(0, 4)}` : null,
-    },
-    { onConflict: "id", ignoreDuplicates: true },
-  );
+
+  const baseHandle = cleanHandle(preferredHandle || name, user.id);
+  const candidate =
+    preferredHandle && preferredHandle.trim().length >= 2
+      ? baseHandle
+      : `${baseHandle}_${user.id.slice(0, 4)}`;
+
+  const { data: created, error } = await supabase
+    .from("profiles")
+    .upsert(
+      {
+        id: user.id,
+        display_name: name,
+        handle: candidate,
+        home_biome: "high_sierra",
+        auto_weather_biome: true,
+        active_park_id: "angeles",
+      },
+      { onConflict: "id" },
+    )
+    .select("*")
+    .single();
+
+  if (error && error.message.includes("handle")) {
+    const { data: retry } = await supabase
+      .from("profiles")
+      .upsert(
+        {
+          id: user.id,
+          display_name: name,
+          handle: `${baseHandle}_${user.id.slice(0, 5)}`,
+          home_biome: "high_sierra",
+          auto_weather_biome: true,
+          active_park_id: "angeles",
+        },
+        { onConflict: "id" },
+      )
+      .select("*")
+      .single();
+    if (retry) {
+      void AsyncStorage.setItem(PROFILE_CACHE_KEY, JSON.stringify(retry));
+      return retry as UserProfile;
+    }
+  }
+
+  if (created) {
+    setSoundscapeEnabled((created as UserProfile).audio_enabled ?? true);
+    void AsyncStorage.setItem(PROFILE_CACHE_KEY, JSON.stringify(created));
+    return created as UserProfile;
+  }
+  return null;
 }
 
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<User | null>(null);
+  const [profile, setProfile] = useState<UserProfile | null>(null);
   const [loading, setLoading] = useState(isSupabaseConfigured);
   const [pendingHikes, setPendingHikes] = useState(0);
+  const [pendingRocks, setPendingRocks] = useState(0);
   const [syncing, setSyncing] = useState(false);
   const [lastSyncNote, setLastSyncNote] = useState("");
 
   const refreshQueue = useCallback(async () => {
     try {
-      const pending = await listPendingHikes();
-      setPendingHikes(pending.length);
+      const [hikes, rocks] = await Promise.all([
+        listPendingHikes(),
+        listOfflineRockQueue(),
+      ]);
+      setPendingHikes(hikes.length);
+      setPendingRocks(rocks.length);
     } catch {
       // ignore on SSR
     }
+  }, []);
+
+  const syncOfflineRocks = useCallback(async (uid: string) => {
+    const queued = await listOfflineRockQueue();
+    let identified = 0;
+    for (const item of queued) {
+      if (!item.photoBase64) continue;
+      const res = await identifyRockWithAi({
+        photoBase64: item.photoBase64,
+        lat: item.lat,
+        lng: item.lng,
+        trailId: item.trailId,
+        expectedRocks: item.expectedRocks,
+      });
+      if (res.error) continue;
+      if (res.rock_name) {
+        await saveRockSpecimen({
+          userId: uid,
+          trailId: item.trailId,
+          rockName: res.rock_name,
+          category: res.category,
+          rarity: res.rarity ?? "Common",
+          confidence: res.confidence ?? null,
+          geologyUnit: res.geology_unit,
+          geologyAge: res.geology_age,
+          geologyNote: res.geology_note,
+          photoUri: item.photoUri,
+          lat: item.lat,
+          lng: item.lng,
+          matchedHunt: Boolean(res.matched_hunt_name),
+        });
+        await removeOfflineRockScan(item.localId);
+        identified++;
+      }
+    }
+    return identified;
   }, []);
 
   const syncNow = useCallback(async () => {
     if (!supabase) return;
     setSyncing(true);
     try {
+      const {
+        data: { user: u },
+      } = await supabase.auth.getUser();
       const res = await syncAllPendingHikes();
+      const rocksSynced = u ? await syncOfflineRocks(u.id) : 0;
+      const remainingRocks = (await listOfflineRockQueue()).length;
       setPendingHikes(res.remainingCount);
+      setPendingRocks(remainingRocks);
+
+      const parts: string[] = [];
       if (res.syncedCount > 0) {
-        setLastSyncNote(
-          `Synced ${res.syncedCount} ${res.syncedCount === 1 ? "hike" : "hikes"} (${res.verifiedCount} GPS verified).`,
+        parts.push(
+          `Synced ${res.syncedCount} ${res.syncedCount === 1 ? "hike" : "hikes"} (${res.verifiedCount} verified)`,
         );
-      } else if (res.remainingCount > 0) {
-        setLastSyncNote(
-          `${res.remainingCount} queued offline — sign in online to verify.`,
+      }
+      if (rocksSynced > 0) {
+        parts.push(
+          `Identified ${rocksSynced} queued ${rocksSynced === 1 ? "rock" : "rocks"}`,
         );
+      }
+      if (parts.length) {
+        setLastSyncNote(parts.join(" · ") + ".");
+      } else if (res.remainingCount + remainingRocks > 0) {
+        setLastSyncNote("Offline items waiting for connection.");
       } else {
-        setLastSyncNote("All hikes synced.");
+        setLastSyncNote("Everything synced.");
       }
     } finally {
       setSyncing(false);
     }
-  }, []);
+  }, [syncOfflineRocks]);
+
+  const refreshProfile = useCallback(async () => {
+    if (!supabase || !user) return;
+    const prof = await ensureAndLoadProfile(user);
+    if (prof) setProfile(prof);
+  }, [user]);
 
   useEffect(() => {
+    // Hydrate cached profile immediately for zero-signal cold launches
+    void AsyncStorage.getItem(PROFILE_CACHE_KEY)
+      .then((raw) => {
+        if (raw) {
+          const cached = JSON.parse(raw) as UserProfile;
+          setProfile((prev) => prev ?? cached);
+          setSoundscapeEnabled(cached.audio_enabled ?? true);
+        }
+      })
+      .catch(() => {});
+
     void refreshQueue();
     if (!supabase) {
       setLoading(false);
@@ -105,9 +267,16 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         if (!mounted) return;
         const u = data.session?.user ?? null;
         setUser(u);
-        setLoading(false);
         if (u) {
-          void ensureProfileRow(u).then(() => syncNow());
+          void ensureAndLoadProfile(u).then((p) => {
+            if (mounted && p) setProfile(p);
+            if (mounted) setLoading(false);
+            void registerPushToken(u.id);
+            void syncNow();
+          });
+        } else {
+          setProfile(null);
+          setLoading(false);
         }
       })
       .catch(() => {
@@ -119,7 +288,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         const u = session?.user ?? null;
         setUser(u);
         if (u) {
-          void ensureProfileRow(u).then(() => syncNow());
+          void ensureAndLoadProfile(u).then((p) => {
+            if (mounted && p) setProfile(p);
+            void registerPushToken(u.id);
+            void syncNow();
+          });
+        } else {
+          setProfile(null);
+          void AsyncStorage.removeItem(PROFILE_CACHE_KEY);
         }
       },
     );
@@ -150,7 +326,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const signUp = useCallback(
-    async (email: string, password: string, displayName?: string) => {
+    async (
+      email: string,
+      password: string,
+      displayName?: string,
+      handle?: string,
+    ) => {
       if (!supabase) return { error: "Supabase is not configured." };
       const { data, error } = await supabase.auth.signUp({
         email: email.trim(),
@@ -161,7 +342,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       });
       if (error) return { error: error.message };
       if (data.user && data.session) {
-        await ensureProfileRow(data.user, displayName);
+        const prof = await ensureAndLoadProfile(data.user, displayName, handle);
+        if (prof) setProfile(prof);
         return {};
       }
       return { needsConfirmation: true };
@@ -169,9 +351,104 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     [],
   );
 
+  const signInWithApple = useCallback(async () => {
+    if (!supabase) return { error: "Supabase is not configured." };
+    if (Platform.OS !== "ios") {
+      return { error: "Sign in with Apple is available on iPhone & iPad." };
+    }
+    try {
+      const AppleAuth = await import("expo-apple-authentication");
+      const cred = await AppleAuth.signInAsync({
+        requestedScopes: [
+          AppleAuth.AppleAuthenticationScope.FULL_NAME,
+          AppleAuth.AppleAuthenticationScope.EMAIL,
+        ],
+      });
+      if (!cred.identityToken) {
+        return { error: "Apple sign-in did not return an identity token." };
+      }
+      const { data, error } = await supabase.auth.signInWithIdToken({
+        provider: "apple",
+        token: cred.identityToken,
+      });
+      if (error) return { error: error.message };
+      if (data.user) {
+        const fullName = [cred.fullName?.givenName, cred.fullName?.familyName]
+          .filter(Boolean)
+          .join(" ");
+        const prof = await ensureAndLoadProfile(
+          data.user,
+          fullName || undefined,
+        );
+        if (prof) setProfile(prof);
+      }
+      return {};
+    } catch (e: unknown) {
+      const code = (e as { code?: string })?.code;
+      if (code === "ERR_REQUEST_CANCELED") return {};
+      return { error: "Apple sign-in unavailable. Use Email & Password below." };
+    }
+  }, []);
+
+  const resetPassword = useCallback(async (email: string) => {
+    if (!supabase) return { error: "Supabase is not configured." };
+    const { error } = await supabase.auth.resetPasswordForEmail(email.trim());
+    return error ? { error: error.message } : {};
+  }, []);
+
+  const updateProfile = useCallback(
+    async (patch: Partial<UserProfile>) => {
+      if (!supabase || !user) return { error: "Not signed in." };
+      const cleanedPatch: Record<string, unknown> = {
+        ...patch,
+        updated_at: new Date().toISOString(),
+      };
+      if (typeof patch.handle === "string") {
+        cleanedPatch.handle = cleanHandle(patch.handle, user.id);
+      }
+      const { data, error } = await supabase
+        .from("profiles")
+        .update(cleanedPatch)
+        .eq("id", user.id)
+        .select("*")
+        .single();
+      if (error) return { error: error.message };
+      if (data) {
+        const prof = data as UserProfile;
+        setProfile(prof);
+        setSoundscapeEnabled(prof.audio_enabled ?? true);
+        void AsyncStorage.setItem(PROFILE_CACHE_KEY, JSON.stringify(prof));
+      }
+      return {};
+    },
+    [user],
+  );
+
+  const uploadAvatar = useCallback(
+    async (localUri: string) => {
+      if (!user) return { error: "Not signed in." };
+      const url = await uploadImageToBucket("avatars", user.id, localUri);
+      if (!url) return { error: "Avatar upload failed." };
+      return updateProfile({ avatar_url: url });
+    },
+    [user, updateProfile],
+  );
+
+  const deleteAccount = useCallback(async () => {
+    const res = await deleteMyAccountRemote();
+    if (res.error) return res;
+    await supabase?.auth.signOut();
+    await AsyncStorage.removeItem(PROFILE_CACHE_KEY);
+    setUser(null);
+    setProfile(null);
+    return {};
+  }, []);
+
   const signOut = useCallback(async () => {
     if (!supabase) return;
     await supabase.auth.signOut();
+    await AsyncStorage.removeItem(PROFILE_CACHE_KEY);
+    setProfile(null);
     setLastSyncNote("");
   }, []);
 
@@ -180,13 +457,21 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       value={{
         configured: isSupabaseConfigured,
         user,
+        profile,
         loading,
         pendingHikes,
+        pendingRocks,
         syncing,
         lastSyncNote,
         signIn,
         signUp,
+        signInWithApple,
+        resetPassword,
+        updateProfile,
+        uploadAvatar,
+        deleteAccount,
         signOut,
+        refreshProfile,
         refreshQueue,
         syncNow,
       }}

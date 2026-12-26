@@ -11,9 +11,12 @@ import {
 export const BG_GPS_TASK = "trailclaim-bg-gps";
 const ACTIVE_SESSION_KEY = "trailclaim:active_gps_session:v1";
 
-interface ActiveSessionMeta {
+export interface ActiveSessionMeta {
   sessionId: string;
-  trailId: string;
+  trailId: string | null;
+  trailName: string;
+  isCustom: boolean;
+  startedAt: number;
 }
 
 // Register top-level background location task on native platforms.
@@ -30,7 +33,7 @@ if (Platform.OS !== "web" && !TaskManager.isTaskDefined(BG_GPS_TASK)) {
       if (accuracy != null && accuracy > 40) continue;
       await appendBreadcrumb({
         sessionId: meta.sessionId,
-        trailId: meta.trailId,
+        trailId: meta.trailId ?? "custom",
         lng: longitude,
         lat: latitude,
         altitudeM: altitude ?? null,
@@ -42,9 +45,20 @@ if (Platform.OS !== "web" && !TaskManager.isTaskDefined(BG_GPS_TASK)) {
   });
 }
 
+export async function getActiveSessionMeta(): Promise<ActiveSessionMeta | null> {
+  try {
+    const raw = await AsyncStorage.getItem(ACTIVE_SESSION_KEY);
+    return raw ? (JSON.parse(raw) as ActiveSessionMeta) : null;
+  } catch {
+    return null;
+  }
+}
+
 export async function startBackgroundTracking(
   sessionId: string,
-  trailId: string,
+  trailId: string | null,
+  trailName = "Active Hike",
+  isCustom = false,
 ): Promise<{ mode: "background" | "foreground" | "denied" }> {
   if (Platform.OS === "web") return { mode: "denied" };
 
@@ -53,7 +67,13 @@ export async function startBackgroundTracking(
 
   await AsyncStorage.setItem(
     ACTIVE_SESSION_KEY,
-    JSON.stringify({ sessionId, trailId } satisfies ActiveSessionMeta),
+    JSON.stringify({
+      sessionId,
+      trailId,
+      trailName,
+      isCustom,
+      startedAt: Date.now(),
+    } satisfies ActiveSessionMeta),
   );
 
   try {

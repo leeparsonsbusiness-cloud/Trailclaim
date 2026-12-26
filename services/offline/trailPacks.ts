@@ -1,6 +1,7 @@
 import type { Trail } from "../../types/schema";
 import { gpsRoute, type Point } from "../../data/hikes";
 import { supabase } from "../supabase/client";
+import { saveAndVerifyHike } from "../supabase/dataService";
 import {
   deleteNativeTilePack,
   downloadNativeTilePack,
@@ -31,19 +32,24 @@ export interface OfflineTrailPack {
 
 export interface QueuedHike {
   localId: string;
-  trailId: string;
+  trailId: string | null;
+  isCustom?: boolean;
+  customName?: string;
   distanceMi: number;
   elevationGainFt: number;
   durationSec: number;
   maxSpeedMph: number;
   track: Point[];
+  rocksFound?: string[];
   completedAt: number;
 }
 
 export interface HikeVerificationResult {
+  hikeId?: string;
   gpsVerified: boolean;
   routeCoveragePct: number;
   summitReached: boolean;
+  status: "verified" | "partial" | "personal";
   synced: boolean;
 }
 
@@ -68,26 +74,8 @@ export async function downloadTrailPack(
   trail: Trail,
   onProgress?: (percent: number) => void,
 ): Promise<{ pack?: OfflineTrailPack; error?: string }> {
-  let remote: {
-    summit_elevation_ft?: number | null;
-    elevation_profile?: number[];
-    offline_pack_mb?: number;
-  } | null = null;
-
-  if (supabase) {
-    try {
-      const { data } = await supabase
-        .from("trails")
-        .select("summit_elevation_ft, elevation_profile, offline_pack_mb")
-        .eq("id", trail.id)
-        .maybeSingle();
-      if (data) remote = data;
-    } catch {
-      // Offline metadata fallback
-    }
-  }
-
-  const bounds = boundsForPoints(gpsRoute(trail), 0.014);
+  const coords = trail.route_coords?.length ? trail.route_coords : gpsRoute(trail);
+  const bounds = boundsForPoints(coords, 0.014);
   const nativeRes = await downloadNativeTilePack(
     trail.id,
     trail.name,
@@ -103,14 +91,12 @@ export async function downloadTrailPack(
     name: trail.name,
     distanceMi: trail.distance_mi,
     elevationGainFt: trail.elevation_gain_ft,
-    summitElevationFt: remote?.summit_elevation_ft ?? null,
-    elevationProfile: Array.isArray(remote?.elevation_profile)
-      ? remote.elevation_profile
-      : [],
-    packSizeMb: nativeRes.sizeMb || Number(remote?.offline_pack_mb ?? 4.2),
+    summitElevationFt: trail.summit_elevation_ft ?? null,
+    elevationProfile: trail.elevation_profile ?? [],
+    packSizeMb: nativeRes.sizeMb || Number(trail.offline_pack_mb ?? 4.2),
     downloadedAt: Date.now(),
     nativePackId: nativeRes.packId,
-    source: remote ? "supabase" : "local",
+    source: "supabase",
   };
 
   await savePackRecord({
@@ -130,8 +116,10 @@ export async function downloadParkPack(
   parkTrails: Trail[],
   onProgress?: (percent: number) => void,
 ): Promise<{ pack?: OfflineTrailPack; error?: string }> {
-  const allPts = parkTrails.flatMap((t) => gpsRoute(t));
-  if (!allPts.length) return { error: "No trails found for this park." };
+  const allPts = parkTrails.flatMap((t) =>
+    t.route_coords?.length ? t.route_coords : gpsRoute(t),
+  );
+  if (!allPts.length) return { error: "No trails loaded for this park yet." };
   const bounds = boundsForPoints(allPts, 0.02);
   const key = `park:${parkId}`;
   const nativeRes = await downloadNativeTilePack(
@@ -154,7 +142,7 @@ export async function downloadParkPack(
     packSizeMb: nativeRes.sizeMb || 18.5,
     downloadedAt: Date.now(),
     nativePackId: nativeRes.packId,
-    source: "local",
+    source: "supabase",
   };
 
   await savePackRecord({
@@ -197,13 +185,11 @@ export async function getOfflineTrailPack(
 }
 
 export async function queueOfflineHike(hike: QueuedHike): Promise<void> {
-  await saveQueuedHike(hike.localId, hike.trailId, JSON.stringify(hike));
-}
-
-function toWktLineString(track: Point[]): string | null {
-  if (track.length < 2) return null;
-  const coords = track.map(([lng, lat]) => `${lng} ${lat}`).join(", ");
-  return `SRID=4326;LINESTRING(${coords})`;
+  await saveQueuedHike(
+    hike.localId,
+    hike.trailId ?? "custom",
+    JSON.stringify(hike),
+  );
 }
 
 export async function syncAndVerifyHike(
@@ -214,6 +200,7 @@ export async function syncAndVerifyHike(
       gpsVerified: false,
       routeCoveragePct: 0,
       summitReached: false,
+      status: hike.isCustom ? "personal" : "partial",
       synced: false,
     };
   }
@@ -226,47 +213,29 @@ export async function syncAndVerifyHike(
       gpsVerified: false,
       routeCoveragePct: 0,
       summitReached: false,
+      status: hike.isCustom ? "personal" : "partial",
       synced: false,
     };
   }
 
-  const wkt = toWktLineString(hike.track);
-  const { data: inserted, error: insertError } = await supabase
-    .from("hikes")
-    .insert({
-      user_id: user.id,
-      trail_id: hike.trailId,
-      distance_mi: hike.distanceMi,
-      elevation_gain_ft: hike.elevationGainFt,
-      duration_sec: hike.durationSec,
-      max_speed_mph: hike.maxSpeedMph,
-      track: wkt,
-      completed_at: new Date(hike.completedAt).toISOString(),
-      is_offline_synced: true,
-    })
-    .select("id")
-    .single();
-
-  if (insertError || !inserted) {
-    return {
-      gpsVerified: false,
-      routeCoveragePct: 0,
-      summitReached: false,
-      synced: false,
-    };
-  }
-
-  const { data: verified } = await supabase.rpc("verify_hike_claim", {
-    p_hike_id: inserted.id,
+  const res = await saveAndVerifyHike({
+    userId: user.id,
+    trailId: hike.trailId,
+    isCustom: Boolean(hike.isCustom),
+    customName: hike.customName,
+    distanceMi: hike.distanceMi,
+    elevationGainFt: hike.elevationGainFt,
+    durationSec: hike.durationSec,
+    maxSpeedMph: hike.maxSpeedMph,
+    track: hike.track,
+    rocksFound: hike.rocksFound ?? [],
+    completedAt: hike.completedAt,
   });
-  await markHikeSynced(hike.localId);
-  const row = Array.isArray(verified) ? verified[0] : verified;
-  return {
-    gpsVerified: Boolean(row?.gps_verified),
-    routeCoveragePct: Number(row?.route_coverage_pct ?? 0),
-    summitReached: Boolean(row?.summit_reached),
-    synced: true,
-  };
+
+  if (res.synced) {
+    await markHikeSynced(hike.localId);
+  }
+  return res;
 }
 
 export async function syncAllPendingHikes(): Promise<{
@@ -286,7 +255,7 @@ export async function syncAllPendingHikes(): Promise<{
         if (res.gpsVerified) verifiedCount++;
       }
     } catch {
-      // Keep unsynced in queue for next attempt
+      // keep queued for next online window
     }
   }
   const after = await listPendingHikes();

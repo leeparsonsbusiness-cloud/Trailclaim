@@ -1,4 +1,4 @@
-import { useRef, useEffect, useState, ReactNode } from "react";
+import { useRef, useEffect, type ReactNode } from "react";
 import {
   View,
   Text,
@@ -13,16 +13,20 @@ import {
   KeyboardAvoidingView,
 } from "react-native";
 import { LinearGradient } from "expo-linear-gradient";
+import BadgeCheck from "lucide-react-native/icons/badge-check";
 import { Back, s } from "./Field";
 import { pine, gold, cream, ui } from "../theme/tokens";
 import { biomes, type Biome } from "../data/biomes";
-import BadgeCheck from "lucide-react-native/icons/badge-check";
+
 export type Props = {
   biome: Biome;
   back: () => void;
   openTrail: (id: string) => void;
   previewId?: string;
+  initialFriendId?: string;
+  initialTab?: number;
 };
+
 export function Segments({
   labels,
   selected,
@@ -71,6 +75,7 @@ export function Segments({
     </View>
   );
 }
+
 export function Fire() {
   const a = useRef(new Animated.Value(0)).current;
   useEffect(() => {
@@ -83,7 +88,7 @@ export function Fire() {
       }),
     );
     let alive = true;
-    AccessibilityInfo.isReduceMotionEnabled().then((r) => {
+    void AccessibilityInfo.isReduceMotionEnabled().then((r) => {
       if (alive && !r) loop.start();
     });
     return () => {
@@ -109,10 +114,10 @@ export function Fire() {
           }),
         }}
       />
-      {Array.from({ length: 20 }, (_, i) => {
-        const t = Animated.modulo(Animated.add(a, i / 20), 1),
-          smoke = i % 5 === 0,
-          size = smoke ? 24 : (i % 3) + 1;
+      {Array.from({ length: 18 }, (_, i) => {
+        const t = Animated.modulo(Animated.add(a, i / 18), 1),
+          smoke = i % 4 === 0,
+          size = smoke ? 24 : (i % 3) + 1.5;
         return (
           <Animated.View
             key={i}
@@ -127,11 +132,11 @@ export function Fire() {
               backgroundColor: smoke ? cream : "#ffc34b",
               opacity: t.interpolate({
                 inputRange: [0, 0.25, 0.8, 1],
-                outputRange: [0, smoke ? 0.09 : 1, smoke ? 0.02 : 0.4, 0],
+                outputRange: [0, smoke ? 0.12 : 1, smoke ? 0.03 : 0.4, 0],
               }),
               transform: [
-                { translateY: Animated.multiply(t, -97) },
-                { translateX: Animated.multiply(t, Math.sin(i) * 40) },
+                { translateY: Animated.multiply(t, -95) },
+                { translateX: Animated.multiply(t, Math.sin(i) * 34) },
               ],
             }}
           />
@@ -140,6 +145,7 @@ export function Fire() {
     </View>
   );
 }
+
 export function HeaderImage({ kind, biome }: { kind: string; biome?: Biome }) {
   if (kind === "Campfire" && biome) {
     const i = Math.max(
@@ -163,34 +169,31 @@ export function HeaderImage({ kind, biome }: { kind: string; biome?: Biome }) {
       </View>
     );
   }
-  const row = ["Campfire", "Castle", "Summits"].indexOf(kind);
-  if (row < 0)
+  if (kind === "Rocks") {
+    return <Image source={require("../assets/outcrop.jpg")} style={s.photo} />;
+  }
+  if (kind === "Castle") {
     return (
-      <Image
-        source={
-          kind === "Rocks"
-            ? require("../assets/outcrop.jpg")
-            : require("../assets/ridge.jpg")
-        }
-        style={s.photo}
-      />
+      <View style={[StyleSheet.absoluteFill, { overflow: "hidden" }]}>
+        <Image
+          source={biome ? biome.image : require("../assets/snow.jpg")}
+          style={s.photo}
+        />
+        <LinearGradient
+          colors={["#08181255", "#0b2016aa"]}
+          style={StyleSheet.absoluteFill}
+        />
+      </View>
     );
+  }
   return (
-    <View style={[StyleSheet.absoluteFill, { overflow: "hidden" }]}>
-      <Image
-        source={require("../assets/panels.png")}
-        resizeMode="stretch"
-        style={{
-          position: "absolute",
-          width: "100%",
-          height: "304%",
-          top: (-1 - 101.1 * row + "%") as `${number}%`,
-        }}
-      />
-      {!row && <Fire />}
-    </View>
+    <Image
+      source={biome ? biome.image : require("../assets/ridge.jpg")}
+      style={s.photo}
+    />
   );
 }
+
 export function Hub({
   kind,
   children,
@@ -224,14 +227,14 @@ export function Hub({
         contentContainerStyle={{ paddingBottom: 32 }}
       >
         <View style={{ backgroundColor: pine }}>
-          <View style={{ width: "100%", aspectRatio: 2 }}>
+          <View style={{ width: "100%", aspectRatio: 2.05 }}>
             <HeaderImage kind={kind} biome={biome} />
             <LinearGradient
               style={StyleSheet.absoluteFill}
               colors={[
                 "#07180fb0",
                 "transparent",
-                biome.id === "appalachian_autumn" ? "#7f351444" : "#142d2233",
+                biome.id === "appalachian_autumn" ? "#7f351444" : "#142d2244",
               ]}
             />
             <View style={[s.between, { margin: 15 }]}>
@@ -242,13 +245,12 @@ export function Hub({
                   {
                     color: cream,
                     letterSpacing: 2,
-                    marginRight: kind === "Summits" ? 96 : 0,
                   },
                 ]}
               >
                 {kind.toUpperCase()}
               </Text>
-              <View style={{ width: 42 }}>{action}</View>
+              <View style={{ width: 42, alignItems: "flex-end" }}>{action}</View>
             </View>
           </View>
           {tabs && change && (
@@ -256,7 +258,7 @@ export function Hub({
               style={{
                 paddingHorizontal: 18,
                 paddingBottom: 16,
-                marginTop: kind === "Campfire" ? 0 : -16,
+                marginTop: kind === "Campfire" ? 0 : -14,
               }}
             >
               <Segments labels={tabs} selected={index} on={change} />
@@ -268,6 +270,7 @@ export function Hub({
     </KeyboardAvoidingView>
   );
 }
+
 export function Meter({ value }: { value: number }) {
   return (
     <View
@@ -282,28 +285,56 @@ export function Meter({ value }: { value: number }) {
         style={{
           backgroundColor: gold,
           height: 7,
-          width: (value + "%") as `${number}%`,
+          width: (Math.min(100, Math.max(0, value)) + "%") as `${number}%`,
         }}
       />
     </View>
   );
 }
-export function Avatar({ name }: { name: string }) {
+
+export function Avatar({
+  name,
+  uri,
+  size = 38,
+}: {
+  name: string;
+  uri?: string | null;
+  size?: number;
+}) {
+  const initials = (name || "H")
+    .split(/\s+/)
+    .map((w) => w[0])
+    .join("")
+    .slice(0, 2)
+    .toUpperCase();
   return (
     <View
       style={{
         backgroundColor: pine,
-        width: 36,
-        height: 36,
-        borderRadius: 22,
+        width: size,
+        height: size,
+        borderRadius: size / 2,
         alignItems: "center",
         justifyContent: "center",
+        borderWidth: 1.5,
+        borderColor: gold,
+        overflow: "hidden",
       }}
     >
-      <Text style={[s.label, { color: cream }]}>{name.slice(0, 1)}</Text>
+      {uri ? (
+        <Image
+          source={{ uri }}
+          style={{ width: size, height: size, borderRadius: size / 2 }}
+        />
+      ) : (
+        <Text style={[s.label, { color: cream, fontSize: size * 0.36 }]}>
+          {initials}
+        </Text>
+      )}
     </View>
   );
 }
+
 export function Seal({ text = "GPS Verified" }: { text?: string }) {
   return (
     <View style={[s.row, { gap: 4 }]}>
@@ -312,6 +343,7 @@ export function Seal({ text = "GPS Verified" }: { text?: string }) {
     </View>
   );
 }
+
 export function SearchBox({
   hint,
   value,
@@ -326,13 +358,14 @@ export function SearchBox({
       accessibilityLabel={hint}
       placeholder={hint}
       placeholderTextColor="#5d675d"
-      style={[s.box, s.label, { minHeight: 49 }]}
+      style={[s.box, s.label, { minHeight: 48 }]}
       value={value}
       onChangeText={on}
     />
   );
 }
-export const stamp = (time: number) =>
+
+export const stamp = (time: number | string) =>
   new Date(time).toLocaleDateString("en-US", {
     month: "short",
     day: "numeric",

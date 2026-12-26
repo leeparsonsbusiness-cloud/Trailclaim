@@ -1,4 +1,3 @@
-import { useTrailclaimStore } from "../data/Journal";
 import { useEffect, useRef, useState } from "react";
 import {
   View,
@@ -6,23 +5,30 @@ import {
   Pressable,
   StyleSheet,
   Text,
+  Image,
   PanResponder,
   Platform,
   ScrollView,
-  AppState,
 } from "react-native";
 import ChevronRight from "lucide-react-native/icons/chevron-right";
 import ChevronUp from "lucide-react-native/icons/chevron-up";
-import UserRound from "lucide-react-native/icons/user-round";
+import CloudSun from "lucide-react-native/icons/cloud-sun";
 import Layers from "lucide-react-native/icons/layers";
+import Navigation from "lucide-react-native/icons/navigation";
 import X from "lucide-react-native/icons/x";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { Brand } from "../components/Brand";
 import { Scene } from "../components/Scene";
+import { useTrailclaimStore } from "../data/Journal";
+import { useAuth } from "../services/supabase/AuthContext";
+import {
+  getActiveSessionMeta,
+  type ActiveSessionMeta,
+} from "../services/gps/backgroundTracker";
+import { playSfx, syncBiomeAmbient } from "../services/audio/soundscape";
 import { pine, cream, gold, sienna, ui, mono, serif } from "../theme/tokens";
-import { Biome } from "../data/biomes";
-import { destinations, Route } from "./Destinations";
-const week = 7 * 86400000;
+import { destinations, type Route } from "./Destinations";
+
 function swipe(up: boolean, action: () => void) {
   const direction = up ? -1 : 1;
   return PanResponder.create({
@@ -32,39 +38,53 @@ function swipe(up: boolean, action: () => void) {
     },
   }).panHandlers;
 }
+
 export function HomeScreen({
-  biome,
-  since,
   go,
   open,
   toggle,
 }: {
-  biome: Biome;
-  since: number;
   go: (r: Route) => void;
   open: boolean;
   toggle: (open: boolean) => void;
 }) {
-  const { park, percent } = useTrailclaimStore();
-  const [labelsVisible, setLabels] = useState(Date.now() - since < week);
-  const fade = useRef(new Animated.Value(labelsVisible ? 1 : 0)).current;
+  const { profile } = useAuth();
+  const {
+    activePark,
+    parkClaimPercent,
+    livingBiome,
+    atmosphere,
+    daylight,
+    liveWeather,
+    unreadCount,
+    pendingFriendCount,
+  } = useTrailclaimStore();
+
+  const [interrupted, setInterrupted] = useState<ActiveSessionMeta | null>(null);
   const slide = useRef(new Animated.Value(600)).current;
+
+  const pct = parkClaimPercent(activePark.park_id);
+  const campfireAlerts = unreadCount + pendingFriendCount;
+  const initials = (profile?.display_name || "TC")
+    .split(/\s+/)
+    .map((w) => w[0])
+    .join("")
+    .slice(0, 2)
+    .toUpperCase();
+
+  // Biome-matched ambient soundscape while Home is active
   useEffect(() => {
-    const check = () => setLabels(Date.now() - since < week);
-    const timer = setTimeout(check, Math.max(0, since + week - Date.now()));
-    const sub = AppState.addEventListener("change", check);
+    void syncBiomeAmbient(livingBiome, true);
     return () => {
-      clearTimeout(timer);
-      sub.remove();
+      void syncBiomeAmbient(livingBiome, false);
     };
-  }, [since]);
+  }, [livingBiome]);
+
+  // Check for crash-proof mid-hike recovery
   useEffect(() => {
-    Animated.timing(fade, {
-      toValue: labelsVisible ? 1 : 0,
-      duration: 600,
-      useNativeDriver: false,
-    }).start();
-  }, [labelsVisible, fade]);
+    void getActiveSessionMeta().then((meta) => setInterrupted(meta));
+  }, []);
+
   useEffect(() => {
     Animated.spring(slide, {
       toValue: open ? 0 : 600,
@@ -72,9 +92,22 @@ export function HomeScreen({
       useNativeDriver: Platform.OS !== "web",
     }).start();
   }, [open, slide]);
+
+  function navigate(next: Route) {
+    playSfx("tap");
+    go(next);
+  }
+
   return (
     <View style={{ flex: 1 }}>
-      <Scene biome={biome} />
+      <Scene
+        biome={livingBiome}
+        atmosphere={atmosphere}
+        daylight={daylight}
+        claimPct={pct}
+        campfireHot={campfireAlerts > 0}
+      />
+
       <SafeAreaView
         pointerEvents={open ? "none" : "auto"}
         accessibilityElementsHidden={open}
@@ -84,113 +117,212 @@ export function HomeScreen({
         <View
           style={{
             flexDirection: "row",
-            alignItems: "center",
+            alignItems: "flex-start",
             justifyContent: "space-between",
             paddingHorizontal: 16,
-            paddingTop: 16,
+            paddingTop: 12,
           }}
         >
+          {/* Top-left Real % Claimed + Avatar Progress Ring -> Profile */}
           <Pressable
-            accessibilityLabel={`Profile, ${percent(park.id)}% claimed`}
-            onPress={() => go("Profile")}
+            accessibilityRole="button"
+            accessibilityLabel={`Profile, ${pct}% claimed`}
+            onPress={() => navigate("Profile")}
             style={{
               backgroundColor: "#1a3326e6",
-              borderRadius: 14,
+              borderRadius: 16,
               borderWidth: 1,
-              borderColor: "#ffffff26",
+              borderColor: "#ffffff28",
               padding: 7,
               paddingRight: 13,
               flexDirection: "row",
               alignItems: "center",
               gap: 9,
+              boxShadow: "0 4px 14px #0004",
             }}
           >
             <View
               style={{
-                borderRadius: 20,
-                padding: 6,
+                width: 34,
+                height: 34,
+                borderRadius: 17,
                 borderWidth: 2,
-                borderColor: gold,
+                borderColor: pct > 0 ? gold : "#90a496",
                 backgroundColor: "#264635",
+                alignItems: "center",
+                justifyContent: "center",
+                overflow: "hidden",
               }}
             >
-              <UserRound color={cream} size={16} />
+              {profile?.avatar_url ? (
+                <Image
+                  source={{ uri: profile.avatar_url }}
+                  style={{ width: 32, height: 32, borderRadius: 16 }}
+                />
+              ) : (
+                <Text style={{ fontFamily: ui, fontSize: 12, color: cream }}>
+                  {initials}
+                </Text>
+              )}
             </View>
             <View>
               <Text
                 style={{
                   fontFamily: mono,
                   fontVariant: ["tabular-nums"],
-                  fontSize: 12,
+                  fontSize: 12.5,
                   color: cream,
                 }}
               >
-                {percent(park.id)}% CLAIMED
+                {pct}% CLAIMED
               </Text>
-              <Text style={{ fontFamily: ui, fontSize: 10, color: "#cfd8cf" }}>
-                Territory • Hiking
+              <Text
+                numberOfLines={1}
+                style={{
+                  fontFamily: ui,
+                  fontSize: 10.5,
+                  color: "#cfd8cf",
+                  maxWidth: 132,
+                }}
+              >
+                {activePark.name.replace(" National Forest", " NF").replace(" & NE Ohio", "")}
               </Text>
             </View>
           </Pressable>
-          <Brand small />
+
+          {/* Top-right Brand + Compact Live Weather Pill */}
+          <View style={{ alignItems: "flex-end", gap: 6 }}>
+            <Brand small />
+            {liveWeather && (
+              <View
+                style={{
+                  flexDirection: "row",
+                  alignItems: "center",
+                  gap: 5,
+                  backgroundColor: "#1a3326cc",
+                  paddingHorizontal: 9,
+                  paddingVertical: 4,
+                  borderRadius: 12,
+                  borderWidth: 1,
+                  borderColor: "#ffffff22",
+                }}
+              >
+                <CloudSun size={12} color={gold} />
+                <Text style={{ fontFamily: ui, fontSize: 10.5, color: cream }}>
+                  {liveWeather.tempF}°F · {liveWeather.summary}
+                </Text>
+              </View>
+            )}
+          </View>
         </View>
       </SafeAreaView>
-      {destinations.slice(0, 5).map(({ name, x, y, Icon }) => (
-        <Pressable
-          key={name}
-          accessibilityRole="button"
-          accessibilityLabel={name}
-          disabled={open}
-          onPress={() => go(name)}
-          style={({ pressed }) => ({
-            position: "absolute",
-            left: (x + "%") as `${number}%`,
-            top: (y + "%") as `${number}%`,
-            transform: [
-              { translateX: "-50%" },
-              { translateY: "-50%" },
-              { scale: pressed ? 0.94 : 1 },
-            ],
-            backgroundColor: "#f5f0e6f0",
-            borderRadius: 24,
-            flexDirection: "row",
-            alignItems: "center",
-            paddingVertical: 7,
-            paddingHorizontal: 11,
-            boxShadow: "0 4px 14px #0004",
-          })}
-        >
-          <Icon size={17} color={sienna} strokeWidth={2.2} />
-          <Animated.View
-            style={{
-              opacity: fade,
-              maxWidth: fade.interpolate({
-                inputRange: [0, 1],
-                outputRange: [0, 92],
-              }),
-              overflow: "hidden",
-            }}
+
+      {/* Crisp Warm Cream Hotspot Pills Matching Mockups */}
+      {destinations.slice(0, 5).map(({ name, x, y, Icon }) => {
+        const badgeCount = name === "Campfire" ? campfireAlerts : 0;
+        return (
+          <Pressable
+            key={name}
+            accessibilityRole="button"
+            accessibilityLabel={name}
+            disabled={open}
+            onPress={() => navigate(name)}
+            style={({ pressed }) => ({
+              position: "absolute",
+              left: (x + "%") as `${number}%`,
+              top: (y + "%") as `${number}%`,
+              transform: [
+                { translateX: "-50%" },
+                { translateY: "-50%" },
+                { scale: pressed ? 0.94 : 1 },
+              ],
+              backgroundColor: "#f5f0e6f5",
+              borderRadius: 24,
+              flexDirection: "row",
+              alignItems: "center",
+              paddingVertical: 7,
+              paddingHorizontal: 12,
+              gap: 6,
+              borderWidth: 1,
+              borderColor: "#ffffffaa",
+              boxShadow: "0 4px 16px #0005",
+            })}
           >
+            <Icon size={16} color={sienna} strokeWidth={2.2} />
             <Text
               numberOfLines={1}
               style={{
                 fontFamily: ui,
-                fontSize: 14,
+                fontSize: 13.5,
                 color: pine,
-                paddingHorizontal: 6,
               }}
             >
               {name}
             </Text>
-          </Animated.View>
+            {badgeCount > 0 && (
+              <View
+                style={{
+                  backgroundColor: sienna,
+                  borderRadius: 9,
+                  minWidth: 18,
+                  height: 18,
+                  paddingHorizontal: 4,
+                  alignItems: "center",
+                  justifyContent: "center",
+                }}
+              >
+                <Text style={{ fontFamily: mono, fontSize: 10, color: cream }}>
+                  {badgeCount > 9 ? "9+" : badgeCount}
+                </Text>
+              </View>
+            )}
+          </Pressable>
+        );
+      })}
+
+      {/* Crash-Proof Mid-Hike Recovery Banner */}
+      {interrupted && !open && (
+        <Pressable
+          accessibilityRole="button"
+          onPress={() => navigate("Trailhead")}
+          style={{
+            position: "absolute",
+            bottom: 66,
+            left: 18,
+            right: 18,
+            backgroundColor: gold,
+            borderRadius: 18,
+            paddingVertical: 11,
+            paddingHorizontal: 14,
+            flexDirection: "row",
+            alignItems: "center",
+            gap: 10,
+            boxShadow: "0 6px 20px #0005",
+          }}
+        >
+          <Navigation size={17} color={pine} />
+          <View style={{ flex: 1 }}>
+            <Text style={{ fontFamily: ui, fontSize: 13, color: pine }}>
+              Resume In-Progress Hike
+            </Text>
+            <Text style={{ fontFamily: ui, fontSize: 11, color: "#2b4235" }}>
+              {interrupted.trailName} · Saved in offline GPS recovery
+            </Text>
+          </View>
+          <ChevronRight size={17} color={pine} />
         </Pressable>
-      ))}
+      )}
+
+      {/* Swipe-up Sheet Handle */}
       <SafeAreaView
         edges={["bottom"]}
         style={{ position: "absolute", bottom: 0, width: "100%" }}
       >
         <View
-          {...swipe(true, () => toggle(true))}
+          {...swipe(true, () => {
+            playSfx("tap");
+            toggle(true);
+          })}
           style={{
             ...(Platform.OS === "web" ? { touchAction: "none" } : {}),
             flexShrink: 0,
@@ -200,7 +332,10 @@ export function HomeScreen({
             disabled={open}
             accessibilityRole="button"
             accessibilityLabel="Open destinations"
-            onPress={() => toggle(true)}
+            onPress={() => {
+              playSfx("tap");
+              toggle(true);
+            }}
             style={{
               height: 50,
               justifyContent: "center",
@@ -214,7 +349,7 @@ export function HomeScreen({
                   fontFamily: ui,
                   fontSize: 12,
                   color: cream,
-                  opacity: 0.9,
+                  opacity: 0.92,
                 }}
               >
                 Swipe up to explore
@@ -223,6 +358,7 @@ export function HomeScreen({
           </Pressable>
         </View>
       </SafeAreaView>
+
       {open && (
         <Pressable
           accessibilityLabel="Dismiss"
@@ -230,6 +366,7 @@ export function HomeScreen({
           onPress={() => toggle(false)}
         />
       )}
+
       <Animated.View
         pointerEvents={open ? "auto" : "none"}
         accessibilityElementsHidden={!open}
@@ -262,16 +399,21 @@ export function HomeScreen({
                 borderRadius: 4,
                 width: 44,
                 alignSelf: "center",
-                marginBottom: 18,
+                marginBottom: 14,
               }}
             />
-            <Text style={{ color: pine, fontFamily: serif, fontSize: 28 }}>
-              {biome.name}
+            <Text style={{ color: pine, fontFamily: serif, fontSize: 26 }}>
+              {livingBiome.name}
+            </Text>
+            <Text style={{ color: "#5c685c", fontFamily: ui, fontSize: 12 }}>
+              {profile?.auto_weather_biome
+                ? "Auto-matching live weather & season"
+                : "Pinned home biome"}
             </Text>
             <Pressable
               hitSlop={12}
               accessibilityLabel="Close destinations"
-              style={{ position: "absolute", right: 0, bottom: 20 }}
+              style={{ position: "absolute", right: 0, top: 28 }}
               onPress={() => toggle(false)}
             >
               <X color={pine} />
@@ -285,7 +427,7 @@ export function HomeScreen({
               <Pressable
                 key={name}
                 accessibilityRole="button"
-                onPress={() => go(name)}
+                onPress={() => navigate(name)}
                 style={({ pressed }) => ({
                   flexDirection: "row",
                   alignItems: "center",
@@ -296,12 +438,26 @@ export function HomeScreen({
                   opacity: pressed ? 0.55 : 1,
                 })}
               >
-                <Icon color={sienna} size={21} />
+                <Icon color={sienna} size={20} />
                 <Text
                   style={{ flex: 1, color: pine, fontFamily: ui, fontSize: 16 }}
                 >
                   {name}
                 </Text>
+                {name === "Campfire" && campfireAlerts > 0 && (
+                  <View
+                    style={{
+                      backgroundColor: sienna,
+                      borderRadius: 10,
+                      paddingHorizontal: 7,
+                      paddingVertical: 2,
+                    }}
+                  >
+                    <Text style={{ fontFamily: mono, fontSize: 11, color: cream }}>
+                      {campfireAlerts}
+                    </Text>
+                  </View>
+                )}
                 <ChevronRight size={18} color={pine} />
               </Pressable>
             ))}

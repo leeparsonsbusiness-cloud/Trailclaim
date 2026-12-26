@@ -1,7 +1,7 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import type { Point } from "../../data/hikes";
 
-const CACHE_PREFIX = "trailclaim:weather:v1:";
+const CACHE_PREFIX = "trailclaim:weather:v2:";
 const CACHE_TTL_MS = 15 * 60 * 1000;
 
 export interface HourlyForecast {
@@ -17,6 +17,10 @@ export interface TrailWeather {
   windMph: number;
   summary: string;
   weatherCode: number;
+  uvIndex: number | null;
+  usAqi: number | null;
+  aqiLabel: string | null;
+  sunriseIso: string | null;
   sunsetIso: string | null;
   sunsetLabel: string | null;
   hourly: HourlyForecast[];
@@ -38,6 +42,14 @@ export function describeWmoCode(code: number): string {
   return "Fair";
 }
 
+export function describeAqi(aqi: number | null): string | null {
+  if (aqi == null || !Number.isFinite(aqi)) return null;
+  if (aqi <= 50) return "Good";
+  if (aqi <= 100) return "Moderate";
+  if (aqi <= 150) return "Sensitive";
+  return "Unhealthy";
+}
+
 function formatIsoTime(iso: string | undefined): string | null {
   if (!iso) return null;
   const parts = iso.split("T")[1];
@@ -51,7 +63,6 @@ function formatIsoTime(iso: string | undefined): string | null {
 }
 
 export function estimateHikeMinutes(distanceMi: number, gainFt: number): number {
-  // Naismith's rule: ~2.5 mph + 30 min per 1,000 ft elevation gain
   return Math.round((distanceMi / 2.5) * 60 + (gainFt / 1000) * 30);
 }
 
@@ -72,35 +83,56 @@ export function checkSunsetWarning(
   return null;
 }
 
+export function checkAirQualityWarning(weather: TrailWeather | null): string | null {
+  if (!weather) return null;
+  if (weather.usAqi != null && weather.usAqi > 100) {
+    return `Air Quality ${weather.usAqi} (${weather.aqiLabel}) — consider a shorter route.`;
+  }
+  if (weather.uvIndex != null && weather.uvIndex >= 8) {
+    return `Very High UV (${weather.uvIndex}) — sun protection and extra water advised.`;
+  }
+  return null;
+}
+
 export async function fetchTrailWeather(
-  trailId: string,
-  trailhead: Point,
+  keyId: string,
+  coord: Point,
 ): Promise<TrailWeather | null> {
-  const cacheKey = CACHE_PREFIX + trailId;
+  const cacheKey = CACHE_PREFIX + keyId;
   let cached: TrailWeather | null = null;
   try {
     const raw = await AsyncStorage.getItem(cacheKey);
     if (raw) cached = JSON.parse(raw) as TrailWeather;
   } catch {
-    // ignore storage read error
+    // ignore
   }
 
   if (cached && Date.now() - cached.fetchedAt < CACHE_TTL_MS) {
     return cached;
   }
 
-  const [lng, lat] = trailhead;
-  const url =
+  const [lng, lat] = coord;
+  const wxUrl =
     `https://api.open-meteo.com/v1/forecast?latitude=${lat.toFixed(4)}&longitude=${lng.toFixed(4)}` +
     `&current=temperature_2m,weather_code,wind_speed_10m` +
-    `&hourly=temperature_2m,precipitation_probability,weather_code` +
-    `&daily=sunset&temperature_unit=fahrenheit&wind_speed_unit=mph&timezone=auto&forecast_days=2`;
+    `&hourly=temperature_2m,precipitation_probability,weather_code,uv_index` +
+    `&daily=sunrise,sunset&temperature_unit=fahrenheit&wind_speed_unit=mph&timezone=auto&forecast_days=2`;
+
+  const aqiUrl =
+    `https://air-quality-api.open-meteo.com/v1/air-quality?latitude=${lat.toFixed(4)}&longitude=${lng.toFixed(4)}` +
+    `&current=us_aqi,uv_index`;
 
   try {
-    const res = await fetch(url);
-    if (!res.ok) throw new Error(`HTTP ${res.status}`);
-    const data = await res.json();
+    const [wxRes, aqiRes] = await Promise.all([
+      fetch(wxUrl),
+      fetch(aqiUrl).catch(() => null),
+    ]);
+    if (!wxRes.ok) throw new Error(`HTTP ${wxRes.status}`);
+    const data = await wxRes.json();
+    const aqiData = aqiRes && aqiRes.ok ? await aqiRes.json().catch(() => null) : null;
+
     const cur = data.current;
+    const sunriseIso: string | null = data.daily?.sunrise?.[0] ?? null;
     const sunsetIso: string | null = data.daily?.sunset?.[0] ?? null;
 
     const nowHourIso = typeof cur?.time === "string" ? cur.time.slice(0, 13) : "";
@@ -108,6 +140,7 @@ export async function fetchTrailWeather(
     const temps: number[] = data.hourly?.temperature_2m ?? [];
     const precips: number[] = data.hourly?.precipitation_probability ?? [];
     const codes: number[] = data.hourly?.weather_code ?? [];
+    const uvs: number[] = data.hourly?.uv_index ?? [];
 
     let startIdx = times.findIndex((t) => t.slice(0, 13) >= nowHourIso);
     if (startIdx < 0) startIdx = 0;
@@ -123,11 +156,20 @@ export async function fetchTrailWeather(
       });
     }
 
+    const rawAqi = aqiData?.current?.us_aqi;
+    const usAqi = typeof rawAqi === "number" ? Math.round(rawAqi) : null;
+    const rawUv = aqiData?.current?.uv_index ?? uvs[startIdx];
+    const uvIndex = typeof rawUv === "number" ? Math.round(rawUv * 10) / 10 : null;
+
     const fresh: TrailWeather = {
       tempF: Math.round(cur.temperature_2m),
       windMph: Math.round(cur.wind_speed_10m),
       weatherCode: cur.weather_code ?? 0,
       summary: describeWmoCode(cur.weather_code ?? 0),
+      uvIndex,
+      usAqi,
+      aqiLabel: describeAqi(usAqi),
+      sunriseIso,
       sunsetIso,
       sunsetLabel: formatIsoTime(sunsetIso ?? undefined),
       hourly,
@@ -136,12 +178,9 @@ export async function fetchTrailWeather(
     };
 
     try {
-      await AsyncStorage.setItem(
-        cacheKey,
-        JSON.stringify({ ...fresh, cached: true }),
-      );
+      await AsyncStorage.setItem(cacheKey, JSON.stringify({ ...fresh, cached: true }));
     } catch {
-      // ignore storage write error
+      // ignore
     }
     return fresh;
   } catch {

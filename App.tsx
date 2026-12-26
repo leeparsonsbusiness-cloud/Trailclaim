@@ -1,56 +1,70 @@
 import "./services/gps/backgroundTracker";
-import { AuthProvider } from "./services/supabase/AuthContext";
-import { FieldJournal } from "./data/Journal";
 import { useState, useEffect } from "react";
 import {
   View,
   Text,
   ImageBackground,
   BackHandler,
+  ActivityIndicator,
   useWindowDimensions,
 } from "react-native";
 import { SafeAreaProvider, SafeAreaView } from "react-native-safe-area-context";
 import { StatusBar } from "expo-status-bar";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { useFonts } from "expo-font";
-import { biomes, Biome } from "./data/biomes";
-import { pine, cream } from "./theme/tokens";
-import { OnboardingScreen } from "./screens/OnboardingScreen";
+
+import { AuthProvider, useAuth } from "./services/supabase/AuthContext";
+import { FieldJournal, useTrailclaimStore } from "./data/Journal";
+import { subscribeNotificationTap } from "./services/notifications/push";
+import { pine, cream, gold } from "./theme/tokens";
+import { findBiome, type Biome } from "./data/biomes";
+import { AuthOnboardingGate, OnboardingScreen } from "./screens/OnboardingScreen";
 import { HomeScreen } from "./screens/HomeScreen";
 import { Route, destinations } from "./screens/Destinations";
-const key = "trailclaim:preferences";
-export default function App() {
-  const [fonts, error] = useFonts({
-    Fraunces: require("@expo-google-fonts/fraunces/500Medium/Fraunces_500Medium.ttf"),
-    Jakarta: require("@expo-google-fonts/plus-jakarta-sans/600SemiBold/PlusJakartaSans_600SemiBold.ttf"),
-  });
-  const [prefs, save] = useState<{ biome?: Biome; since: number }>();
-  const [warning, warn] = useState(false);
-  const [previewId, preview] = useState<string>();
-  const [route, set] = useState<Route>("Home");
-  const [open, toggle] = useState(false);
-  const { width, height } = useWindowDimensions();
-  const desktop = !!prefs && width >= 600 && height >= 540;
+
+const ONBOARDED_KEY = "trailclaim:biome_onboarded:v1";
+
+function TrailclaimShell() {
+  const { user, profile, loading, updateProfile } = useAuth();
+  const { livingBiome } = useTrailclaimStore();
+  const [biomeDone, setBiomeDone] = useState<boolean | null>(null);
+  const [previewId, setPreviewId] = useState<string>();
+  const [notifFriendId, setNotifFriendId] = useState<string>();
+  const [notifTab, setNotifTab] = useState<number>();
+  const [route, setRoute] = useState<Route>("Home");
+  const [open, setOpen] = useState(false);
+
   useEffect(() => {
-    AsyncStorage.getItem(key)
-      .then((value) => {
-        const p = JSON.parse(value ?? "null");
-        save({
-          biome: biomes.find((b) => b.id === p?.id),
-          since: Number.isFinite(p?.since) ? p.since : 0,
-        });
-      })
-      .catch(() => {
-        warn(true);
-        save({ since: 0 });
-      });
+    void AsyncStorage.getItem(ONBOARDED_KEY)
+      .then((val) => setBiomeDone(val === "1"))
+      .catch(() => setBiomeDone(false));
   }, []);
+
+  // Deep-link push notification tap straight into Campfire Chat / Events!
+  useEffect(() => {
+    return subscribeNotificationTap((data) => {
+      if (data.route === "Campfire") {
+        setNotifTab(typeof data.tab === "number" ? data.tab : 0);
+        setNotifFriendId(
+          typeof data.friendId === "string" ? data.friendId : undefined,
+        );
+        setRoute("Campfire");
+      }
+    });
+  }, []);
+
   function go(next: Route) {
-    toggle(false);
-    preview(undefined);
-    set(next);
+    setOpen(false);
+    setPreviewId(undefined);
+    if (next !== "Campfire") {
+      setNotifFriendId(undefined);
+      setNotifTab(undefined);
+    }
+    setRoute(next);
   }
+
   const back = () => go("Home");
+
   useEffect(() => {
     const sub = BackHandler.addEventListener("hardwareBackPress", () => {
       if (route === "Trailhead") return false;
@@ -60,95 +74,121 @@ export default function App() {
     });
     return () => sub.remove();
   }, [route, open]);
-  function choose(biome: Biome) {
-    const since = prefs?.since || Date.now();
-    save({ biome, since });
+
+  async function chooseBiome(biome: Biome, autoWeather: boolean) {
+    setBiomeDone(true);
+    void AsyncStorage.setItem(ONBOARDED_KEY, "1");
+    if (user) {
+      await updateProfile({
+        home_biome: biome.id,
+        auto_weather_biome: autoWeather,
+      });
+    }
     back();
-    AsyncStorage.setItem(key, JSON.stringify({ id: biome.id, since }))
-      .then(() => warn(false))
-      .catch(() => warn(true));
   }
+
+  if (loading || biomeDone === null) {
+    return (
+      <View
+        style={{
+          flex: 1,
+          backgroundColor: pine,
+          alignItems: "center",
+          justifyContent: "center",
+          gap: 12,
+        }}
+      >
+        <ActivityIndicator color={gold} size="large" />
+        <Text style={{ color: cream }}>Loading Trailclaim...</Text>
+      </View>
+    );
+  }
+
+  // Step 1: Real Account Sign-In / Sign-Up Gate
+  if (!user) {
+    return <AuthOnboardingGate />;
+  }
+
+  // Step 2: Living Territory Biome Picker on first login (or when opened via Biome Switcher)
+  if (!biomeDone || route === "Biome Switcher") {
+    return (
+      <SafeAreaView style={{ flex: 1, backgroundColor: cream }}>
+        <OnboardingScreen
+          current={biomeDone ? findBiome(profile?.home_biome) : undefined}
+          autoWeather={profile?.auto_weather_biome ?? true}
+          close={back}
+          choose={(b, auto) => void chooseBiome(b, auto)}
+        />
+      </SafeAreaView>
+    );
+  }
+
   const Screen = destinations.find((d) => d.name === route)?.Screen;
-  const home = !!prefs?.biome && route === "Home";
+  if (Screen) {
+    return (
+      <SafeAreaView style={{ flex: 1, backgroundColor: cream }}>
+        <Screen
+          biome={livingBiome}
+          back={back}
+          previewId={previewId}
+          initialFriendId={notifFriendId}
+          initialTab={notifTab}
+          openTrail={(id: string) => {
+            setPreviewId(id);
+            setRoute("Trailhead");
+          }}
+        />
+      </SafeAreaView>
+    );
+  }
+
+  return <HomeScreen open={open} toggle={setOpen} go={go} />;
+}
+
+export default function App() {
+  const [fonts, error] = useFonts({
+    Fraunces: require("@expo-google-fonts/fraunces/500Medium/Fraunces_500Medium.ttf"),
+    Jakarta: require("@expo-google-fonts/plus-jakarta-sans/600SemiBold/PlusJakartaSans_600SemiBold.ttf"),
+  });
+  const { width, height } = useWindowDimensions();
+  const desktop = width >= 600 && height >= 540;
+
   return (
     <SafeAreaProvider>
       <AuthProvider>
-      <StatusBar style={home ? "light" : "dark"} />
-      <ImageBackground
-        source={desktop ? require("./assets/backdrop.jpg") : undefined}
-        imageStyle={{ width: "100%", height: "100%" }}
-        style={{ flex: 1, backgroundColor: cream }}
-      >
-        <View
-          style={{
-            flex: 1,
-            alignItems: "center",
-            justifyContent: "center",
-            backgroundColor: desktop ? "#F5F0E6BB" : cream,
-            paddingVertical: desktop ? 18 : 0,
-          }}
-        >
-          <View
-            style={{
-              flex: 1,
-              width: "100%",
-              maxWidth: desktop ? 460 : undefined,
-              maxHeight: desktop ? 920 : undefined,
-              backgroundColor: cream,
-              overflow: "hidden",
-              borderRadius: desktop ? 32 : 0,
-              boxShadow: desktop ? "0 16px 70px #182c2238" : undefined,
-            }}
+        <FieldJournal>
+          <StatusBar style="light" />
+          <ImageBackground
+            source={desktop ? require("./assets/backdrop.jpg") : undefined}
+            imageStyle={{ width: "100%", height: "100%" }}
+            style={{ flex: 1, backgroundColor: cream }}
           >
-            {warning && (
-              <Text style={{ color: pine, textAlign: "center" }}>
-                Storage unavailable. Changes apply to this session.
-              </Text>
-            )}
-            {prefs && (
-              <FieldJournal
-                parkId={
-                  !prefs.biome
-                    ? ""
-                    : prefs.biome.id === "appalachian_autumn"
-                      ? "cuyahoga"
-                      : "angeles"
-                }
+            <View
+              style={{
+                flex: 1,
+                alignItems: "center",
+                justifyContent: "center",
+                backgroundColor: desktop ? "#F5F0E6BB" : cream,
+                paddingVertical: desktop ? 18 : 0,
+              }}
+            >
+              <View
+                style={{
+                  flex: 1,
+                  width: "100%",
+                  maxWidth: desktop ? 460 : undefined,
+                  maxHeight: desktop ? 920 : undefined,
+                  backgroundColor: cream,
+                  overflow: "hidden",
+                  borderRadius: desktop ? 32 : 0,
+                  boxShadow: desktop ? "0 16px 70px #182c2238" : undefined,
+                }}
               >
-                {prefs &&
-                  (fonts || error) &&
-                  (!prefs.biome || route === "Biome Switcher" ? (
-                    <SafeAreaView style={{ flex: 1 }}>
-                      <OnboardingScreen
-                        current={prefs.biome}
-                        close={back}
-                        choose={choose}
-                      />
-                    </SafeAreaView>
-                  ) : Screen ? (
-                    <SafeAreaView style={{ flex: 1 }}>
-                      <Screen
-                        biome={prefs.biome}
-                        back={back}
-                        previewId={previewId}
-                        openTrail={(id: string) => {
-                          preview(id);
-                          set("Trailhead");
-                        }}
-                      />
-                    </SafeAreaView>
-                  ) : (
-                    <HomeScreen
-                      {...{ open, toggle, go }}
-                      biome={prefs.biome}
-                      since={prefs.since}
-                    />
-                  ))}
-              </FieldJournal>
-            )}
-          </View>
-        </View>
-      </ImageBackground>
+                {(fonts || error) && <TrailclaimShell />}
+              </View>
+            </View>
+          </ImageBackground>
+        </FieldJournal>
       </AuthProvider>
     </SafeAreaProvider>
   );

@@ -1,141 +1,199 @@
-import { View, Text, Image } from "react-native";
+import { useEffect, useMemo, useState } from "react";
+import { View, Text, Pressable, TextInput } from "react-native";
+import * as ImagePicker from "expo-image-picker";
 import Signpost from "lucide-react-native/icons/signpost";
 import Flame from "lucide-react-native/icons/flame";
 import Gem from "lucide-react-native/icons/gem";
 import Flag from "lucide-react-native/icons/flag";
 import Castle from "lucide-react-native/icons/castle";
 import UserRound from "lucide-react-native/icons/user-round";
-import { Pressable, ScrollView } from "react-native";
-import { useState } from "react";
 import Settings from "lucide-react-native/icons/settings";
 import Crown from "lucide-react-native/icons/crown";
-import Svg, { Polyline } from "react-native-svg";
+import Volume2 from "lucide-react-native/icons/volume-2";
+import VolumeX from "lucide-react-native/icons/volume-x";
+import Trash2 from "lucide-react-native/icons/trash-2";
+
 import { RocksScreen, Sample, lock } from "./Rocks";
 import { CampfireHubScreen } from "./Campfire";
-import { Hub, Meter, Props, Seal, HeaderImage } from "../components/Hub";
+import { Hub, Meter, Avatar, Props, Seal, HeaderImage, stamp } from "../components/Hub";
 import { s, Stats, Back, Button } from "../components/Field";
-import { Topo } from "../components/Topo";
+import { Topo, type TerritoryTrackItem } from "../components/Topo";
 import { TrailheadKioskScreen } from "./Trailhead";
-import { useCatalog, useTrailclaimStore } from "../data/Journal";
-import { title, scene, route } from "../data/hikes";
-import { mineral, rarities } from "../data/minerals";
-import { pine, gold, cream } from "../theme/tokens";
+import { useTrailclaimStore } from "../data/Journal";
 import { useAuth } from "../services/supabase/AuthContext";
-import { AuthSheet } from "../components/AuthSheet";
-function Territory() {
-  const { percent, done, park, choosePark, history } = useTrailclaimStore();
-  const { parks, trails } = useCatalog();
-  const customTracks = history.filter((h) => h.recorded && h.track.length > 1);
+import {
+  deleteHike,
+  fetchFriendsLeaderboard,
+  renameHike,
+} from "../services/supabase/dataService";
+import { elapsed } from "../data/hikes";
+import { pine, gold, cream, sienna } from "../theme/tokens";
+import type { HikeRecord, LeaderboardEntry } from "../types/schema";
+import { playSfx } from "../services/audio/soundscape";
+
+function GoldenTerritory() {
+  const { parks, activePark, chooseActivePark, parkClaimPercent, hikes } =
+    useTrailclaimStore();
+
+  const territoryTracks = useMemo<TerritoryTrackItem[]>(
+    () =>
+      hikes
+        .filter((h) => h.track_coords.length >= 2)
+        .map((h) => ({
+          id: h.id,
+          coords: h.track_coords,
+          verified: h.gps_verified,
+        })),
+    [hikes],
+  );
+
   return (
     <>
-      <Text style={s.sub}>Claimed Territory</Text>
-      <View style={{ height: 168, borderRadius: 18, overflow: "hidden" }}>
-        <Image source={require("../assets/terrain.jpg")} style={s.photo} />
-        <Svg
-          width="100%"
-          height="100%"
-          style={{ position: "absolute", top: 0, left: 0 }}
-          viewBox="0 0 300 140"
-          preserveAspectRatio="none"
-        >
-          {trails
-            .filter((t) => t.park_id === park.id)
-            .map((t, i) => {
-              const points = route(t)
-                .map(([x, y]) => [x + i * 90 + 10, y * 1.4].join(","))
-                .join(" ");
-              return (
-                <Polyline
-                  key={t.id}
-                  points={points}
-                  stroke={done(t.id) ? gold : pine}
-                  fill="none"
-                  strokeWidth={done(t.id) ? 4 : 1.6}
-                  strokeDasharray={done(t.id) ? undefined : "4 4"}
-                />
-              );
-            })}
-          {customTracks.map((h, i) => {
-            const points = h.track
-              .map(([x, y]) => [x * 2.2 + 40 + ((i * 25) % 60), y * 1.1 + 14].join(","))
-              .join(" ");
-            return (
-              <Polyline
-                key={`custom-${h.date}`}
-                points={points}
-                stroke={gold}
-                fill="none"
-                strokeWidth={3.5}
-                strokeLinecap="round"
-                strokeLinejoin="round"
-              />
-            );
-          })}
-        </Svg>
-        <Text
-          style={[
-            s.small,
-            {
-              position: "absolute",
-              bottom: 7,
-              right: 8,
-              backgroundColor: cream,
-              padding: 4,
-            },
-          ]}
-        >
-          {park.name}
-          {customTracks.length
-            ? ` · +${customTracks.length} Personal Gold`
-            : " · Territory"}
-        </Text>
+      <View style={s.between}>
+        <Text style={s.sub}>Golden Territory Map</Text>
+        <Text style={s.small}>{territoryTracks.length} gold routes</Text>
       </View>
-      {parks.map((a) => (
-        <Pressable
-          key={a.id}
-          accessibilityRole="button"
-          onPress={() => choosePark(a.id)}
-          style={{ gap: 7, paddingVertical: 5 }}
-        >
-          <View style={s.between}>
-            <Text style={[s.label, { flex: 1 }]}>
-              {a.id === park.id ? "● " : ""}
-              {a.name}
+
+      <View
+        style={{
+          height: 200,
+          borderRadius: 18,
+          overflow: "hidden",
+          borderWidth: 1,
+          borderColor: "#1a332620",
+        }}
+      >
+        <Topo
+          interactive={false}
+          showUserLocation={false}
+          territoryTracks={territoryTracks}
+        />
+        {!territoryTracks.length && (
+          <View
+            style={{
+              position: "absolute",
+              bottom: 10,
+              left: 10,
+              right: 10,
+              backgroundColor: "#f5f0e6eb",
+              borderRadius: 12,
+              padding: 8,
+            }}
+          >
+            <Text style={[s.small, { color: pine }]}>
+              Your real hikes & personal walks will glow Claim Gold right here.
             </Text>
-            <Text style={s.stat}>{percent(a.id)}%</Text>
           </View>
-          <Meter value={percent(a.id)} />
-        </Pressable>
-      ))}
+        )}
+      </View>
+
+      {parks.map((a) => {
+        const pct = parkClaimPercent(a.park_id);
+        return (
+          <Pressable
+            key={a.park_id}
+            accessibilityRole="button"
+            onPress={() => {
+              playSfx("tap");
+              chooseActivePark(a.park_id);
+            }}
+            style={{ gap: 6, paddingVertical: 4 }}
+          >
+            <View style={s.between}>
+              <Text style={[s.label, { flex: 1 }]}>
+                {a.park_id === activePark.park_id ? "● " : ""}
+                {a.name}
+              </Text>
+              <Text style={s.stat}>{pct}%</Text>
+            </View>
+            <Meter value={pct} />
+          </Pressable>
+        );
+      })}
       <Text style={s.small}>
-        Select a park for Home. Curated claims and personal GPS recordings light
-        up in gold.
+        Tap a park to pin it on Home. Park Crown % tracks each park's Signature
+        10 trails (+10% per verified claim).
       </Text>
     </>
   );
 }
+
 function ProfileScreen(p: Props) {
-  const [settings, show] = useState(false);
-  const [authOpen, setAuthOpen] = useState(false);
   const {
     user,
+    profile,
+    updateProfile,
+    uploadAvatar,
+    deleteAccount,
     signOut,
     pendingHikes,
+    pendingRocks,
     syncing,
     lastSyncNote,
     syncNow,
   } = useAuth();
-  const { history, done, peaks, rocks, park, percent } =
-    useTrailclaimStore();
-  const rank = (n: string) => rarities.indexOf(mineral(n).rarity);
-  const rare = [...rocks]
-    .sort((a, b) => rank(b.rock_name) - rank(a.rock_name))
-    .slice(0, 2);
-  const displayName =
-    (typeof user?.user_metadata?.display_name === "string" &&
-      user.user_metadata.display_name) ||
-    user?.email?.split("@")[0] ||
-    "Lee Parsons";
+  const {
+    hikes,
+    rocks,
+    activePark,
+    parkClaimPercent,
+    claimedTrailIds,
+    livingBiome,
+    refreshAll,
+  } = useTrailclaimStore();
+
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [editName, setEditName] = useState(profile?.display_name ?? "");
+  const [editHandle, setEditHandle] = useState(profile?.handle ?? "");
+  const [savingProf, setSavingProf] = useState(false);
+  const [profMsg, setProfMsg] = useState("");
+  const [confirmDelete, setConfirmDelete] = useState(false);
+
+  // Hike Detail Modal / Inline Drawer
+  const [inspectHike, setInspectHike] = useState<HikeRecord | null>(null);
+  const [renameDraft, setRenameDraft] = useState("");
+
+  useEffect(() => {
+    if (profile) {
+      setEditName(profile.display_name);
+      setEditHandle(profile.handle ?? "");
+    }
+  }, [profile]);
+
+  const totalMiles = useMemo(
+    () => hikes.reduce((sum, h) => sum + h.distance_mi, 0),
+    [hikes],
+  );
+
+  async function pickAvatar() {
+    const perm = await ImagePicker.requestMediaLibraryPermissionsAsync();
+    if (!perm.granted) return;
+    const picked = await ImagePicker.launchImageLibraryAsync({ quality: 0.6 });
+    if (picked.canceled || !picked.assets?.[0]) return;
+    setProfMsg("Uploading photo...");
+    const res = await uploadAvatar(picked.assets[0].uri);
+    setProfMsg(res.error ? res.error : "Profile photo updated!");
+  }
+
+  async function saveProfileEdits() {
+    setSavingProf(true);
+    setProfMsg("");
+    const res = await updateProfile({
+      display_name: editName.trim() || "Trailclaim Hiker",
+      handle: editHandle.trim(),
+    });
+    setSavingProf(false);
+    setProfMsg(res.error ? res.error : "Saved!");
+  }
+
+  const notifPrefs = profile?.notif_prefs ?? {
+    messages: true,
+    friends: true,
+    events: true,
+  };
+  const audioOn = profile?.audio_enabled ?? true;
+  const pendingTotal = pendingHikes + pendingRocks;
+
   return (
     <Hub
       {...p}
@@ -143,175 +201,413 @@ function ProfileScreen(p: Props) {
       action={
         <Pressable
           accessibilityLabel="Settings"
-          onPress={() => show(!settings)}
+          onPress={() => {
+            playSfx("tap");
+            setSettingsOpen((v) => !v);
+          }}
           style={{ backgroundColor: pine, padding: 10, borderRadius: 22 }}
         >
-          <Settings color={cream} size={21} />
+          <Settings color={cream} size={20} />
         </Pressable>
       }
     >
-      <View style={[s.pill, { backgroundColor: pine }]}>
-        <Text style={[s.label, { color: cream }]}>
-          {user?.email ?? "trailclaim.app/@lee"}
-        </Text>
-      </View>
-      <View style={s.between}>
-        <Text style={s.title}>{displayName}</Text>
-        <Seal text={user ? "Account Connected" : "Local Mode"} />
-      </View>
-      <View style={s.box}>
-        <View style={s.between}>
-          <Text style={s.label}>Cloud Sync & GPS Verification</Text>
+      <View style={[s.row, { gap: 14 }]}>
+        <Pressable onPress={() => void pickAvatar()}>
+          <Avatar
+            name={profile?.display_name || "TC"}
+            uri={profile?.avatar_url}
+            size={58}
+          />
+        </Pressable>
+        <View style={{ flex: 1, gap: 2 }}>
+          <Text style={s.title}>
+            {profile?.display_name || user?.email?.split("@")[0] || "Hiker"}
+          </Text>
           <Text style={s.small}>
-            {pendingHikes > 0 ? `${pendingHikes} pending` : "Up to date"}
+            @{profile?.handle ?? "hiker"} · Tap photo to change
           </Text>
         </View>
+      </View>
+
+      <View style={s.between}>
+        <Seal text={user ? "Cloud Account Active" : "Offline"} />
         <Text style={s.small}>
-          {user
-            ? `Signed in as ${user.email}. Completed GPS hikes verify automatically via PostGIS.`
-            : "Sign in to sync offline hikes and verify real GPS trail claims."}
+          {pendingTotal > 0 ? `${pendingTotal} waiting to sync` : "Synced"}
         </Text>
-        {!!lastSyncNote && <Text style={s.small}>{lastSyncNote}</Text>}
-        <View style={s.row}>
-          {user ? (
-            <>
-              <Button
-                name={syncing ? "Syncing..." : "Sync Now"}
-                color={gold}
-                disabled={syncing}
-                style={{ flex: 1 }}
-                on={() => void syncNow()}
-              />
-              <Button
-                name="Sign Out"
-                color={cream}
-                style={{ flex: 1, borderWidth: 1, borderColor: "#1a33262e" }}
-                on={() => void signOut()}
-              />
-            </>
-          ) : (
+      </View>
+
+      {settingsOpen && (
+        <View style={[s.box, { gap: 12 }]}>
+          <Text style={s.sub}>Account & Preferences</Text>
+          <TextInput
+            value={editName}
+            onChangeText={setEditName}
+            placeholder="Display name"
+            placeholderTextColor="#616d64"
+            style={[s.box, s.label, { padding: 11 }]}
+          />
+          <TextInput
+            value={editHandle}
+            onChangeText={setEditHandle}
+            placeholder="@handle"
+            placeholderTextColor="#616d64"
+            autoCapitalize="none"
+            style={[s.box, s.label, { padding: 11 }]}
+          />
+          <Button
+            name={savingProf ? "Saving..." : "Save Profile"}
+            color={gold}
+            disabled={savingProf}
+            on={() => void saveProfileEdits()}
+          />
+          {!!profMsg && <Text style={[s.small, { color: pine }]}>{profMsg}</Text>}
+
+          <View style={s.line} />
+
+          {/* Audio & SFX Toggle */}
+          <Pressable
+            onPress={() => void updateProfile({ audio_enabled: !audioOn })}
+            style={s.between}
+          >
+            <View style={s.row}>
+              {audioOn ? (
+                <Volume2 size={18} color={pine} />
+              ) : (
+                <VolumeX size={18} color={sienna} />
+              )}
+              <Text style={s.label}>Biome Soundscapes & SFX</Text>
+            </View>
+            <Text style={[s.kicker, { color: audioOn ? pine : sienna }]}>
+              {audioOn ? "ON" : "MUTED"}
+            </Text>
+          </Pressable>
+
+          {/* 3 Push Notification Toggles */}
+          {(
+            [
+              ["messages", "Direct Message Alerts"],
+              ["friends", "Friend Request Alerts"],
+              ["events", "Campfire Events & Cheers"],
+            ] as const
+          ).map(([k, lbl]) => {
+            const on = notifPrefs[k] !== false;
+            return (
+              <Pressable
+                key={k}
+                onPress={() =>
+                  void updateProfile({
+                    notif_prefs: { ...notifPrefs, [k]: !on },
+                  })
+                }
+                style={s.between}
+              >
+                <Text style={s.label}>{lbl}</Text>
+                <Text style={[s.kicker, { color: on ? pine : sienna }]}>
+                  {on ? "ON" : "OFF"}
+                </Text>
+              </Pressable>
+            );
+          })}
+
+          <View style={s.line} />
+          <View style={s.row}>
             <Button
-              name="Sign In / Create Account"
+              name={syncing ? "Syncing..." : "Sync Now"}
               color={gold}
+              disabled={syncing}
               style={{ flex: 1 }}
-              on={() => setAuthOpen(true)}
+              on={() => void syncNow()}
             />
+            <Button
+              name="Sign Out"
+              color={cream}
+              style={{ flex: 1, borderWidth: 1, borderColor: "#1a33262e" }}
+              on={() => void signOut()}
+            />
+          </View>
+          {!!lastSyncNote && <Text style={s.small}>{lastSyncNote}</Text>}
+
+          {/* Apple-Required In-App Account Deletion */}
+          {!confirmDelete ? (
+            <Pressable
+              onPress={() => setConfirmDelete(true)}
+              style={{ alignSelf: "center", paddingTop: 4 }}
+            >
+              <Text style={[s.small, { color: sienna }]}>
+                Delete Account & All Data
+              </Text>
+            </Pressable>
+          ) : (
+            <View style={[s.box, { borderColor: sienna, backgroundColor: "#fdf2ee" }]}>
+              <Text style={[s.label, { color: sienna }]}>
+                Permanently delete your account, hikes, and rock photos?
+              </Text>
+              <View style={s.row}>
+                <Button
+                  name="Cancel"
+                  color={cream}
+                  style={{ flex: 1 }}
+                  on={() => setConfirmDelete(false)}
+                />
+                <Button
+                  name="Confirm Delete"
+                  color={sienna}
+                  style={{ flex: 1 }}
+                  on={() => void deleteAccount()}
+                />
+              </View>
+            </View>
           )}
         </View>
-      </View>
-      <AuthSheet visible={authOpen} close={() => setAuthOpen(false)} />
-      {settings && (
-        <View style={s.box}>
-          <Text style={s.sub}>Settings</Text>
-          <Text style={s.label}>Trailclaim Free Edition · Active</Text>
-          <Text style={s.small}>
-            Unlimited Rock ID, offline trail packs, and live GPS claims are free
-            for all hikers.
-          </Text>
-          <Button name="Done" on={() => show(false)} />
-        </View>
       )}
+
       <Text style={s.small}>
-        {park.name} · Home in {p.biome.name}
+        {activePark.name} · Living Biome: {livingBiome.name}
       </Text>
+
       <Stats
         items={[
-          ["Claimed", percent(park.id) + "%"],
-          ["Completed", String(peaks.filter((t) => done(t.id)).length)],
+          ["Crown", parkClaimPercent(activePark.park_id) + "%"],
+          ["Claimed", String(claimedTrailIds.length)],
+          ["Miles", totalMiles.toFixed(1)],
           ["Rocks", String(rocks.length)],
         ]}
       />
-      <Territory />
+
+      <GoldenTerritory />
+
       <Text style={s.sub}>Trophy Case Highlights</Text>
-      {rare.length ? (
+      {rocks.length ? (
         <View style={[s.row, { alignItems: "stretch" }]}>
-          {rare.map((r) => (
+          {rocks.slice(0, 2).map((r) => (
             <Sample key={r.id} item={r} />
           ))}
         </View>
       ) : (
         <Text style={s.small}>
-          Save a specimen in Rocks to pin your rarest discoveries here.
+          Scan a rock in Rocks or during a hike to pin specimens here.
         </Text>
       )}
       <Text style={s.small}>{lock}</Text>
-      <Text style={s.sub}>Field journal</Text>
-      {history.length === 0 && (
-        <Text style={s.small}>
-          Start a hike at the Trailhead to log your first outing.
-        </Text>
-      )}
-      {history.map((e) => (
-        <View style={s.box} key={e.date}>
-          <Text style={s.label}>{title(e.trail)}</Text>
-          {e.recorded && (
-            <View style={{ height: 135, borderRadius: 12, overflow: "hidden" }}>
+
+      <Text style={s.sub}>Field Journal ({hikes.length})</Text>
+
+      {/* HIKE DETAIL / RENAME / DELETE DRAWER */}
+      {inspectHike && (
+        <View style={[s.box, { borderColor: gold, borderWidth: 1.5 }]}>
+          <View style={s.between}>
+            <Text style={s.kicker}>HIKE DETAIL</Text>
+            <Pressable onPress={() => setInspectHike(null)}>
+              <Text style={[s.small, { color: sienna }]}>Close</Text>
+            </Pressable>
+          </View>
+          {inspectHike.track_coords.length >= 2 && (
+            <View style={{ height: 150, borderRadius: 12, overflow: "hidden" }}>
               <Topo
                 interactive={false}
-                native={Boolean(e.gpsTrack?.length)}
-                track={e.gpsTrack ?? []}
-                trail={e.gpsTrack?.length ? null : e.trail}
+                showUserLocation={false}
+                native
+                track={inspectHike.track_coords}
               />
             </View>
           )}
-          <Text style={s.small}>
-            {new Date(e.date).toLocaleDateString()} · {e.miles.toFixed(2)} mi ·{" "}
-            {e.simulation ? "Simulation" : "Unverified GPS"}
-          </Text>
-          {!!e.rocks.length && (
-            <Text style={s.label}>{e.rocks.join(" · ")}</Text>
+          <Text style={s.sub}>{inspectHike.trail_name}</Text>
+          <Stats
+            items={[
+              ["Miles", inspectHike.distance_mi.toFixed(2)],
+              ["Gain", `+${inspectHike.elevation_gain_ft} ft`],
+              ["Time", elapsed(inspectHike.duration_sec)],
+            ]}
+          />
+          {inspectHike.is_custom && (
+            <View style={s.row}>
+              <TextInput
+                value={renameDraft}
+                onChangeText={setRenameDraft}
+                placeholder="Rename personal walk"
+                style={[s.box, s.label, { flex: 1, padding: 10 }]}
+              />
+              <Button
+                name="Rename"
+                color={gold}
+                on={() => {
+                  if (!renameDraft.trim()) return;
+                  void renameHike(inspectHike.id, renameDraft).then(() => {
+                    setInspectHike(null);
+                    void refreshAll();
+                  });
+                }}
+              />
+            </View>
           )}
+          <View style={s.row}>
+            {inspectHike.trail_id && (
+              <Button
+                name="Open Trail"
+                color={gold}
+                style={{ flex: 1 }}
+                on={() => p.openTrail(inspectHike.trail_id!)}
+              />
+            )}
+            <Button
+              name="Delete Hike"
+              icon={<Trash2 size={15} color={cream} />}
+              color={sienna}
+              style={{ flex: 1 }}
+              on={() => {
+                void deleteHike(inspectHike.id).then(() => {
+                  setInspectHike(null);
+                  void refreshAll();
+                });
+              }}
+            />
+          </View>
         </View>
-      ))}
+      )}
+
+      {hikes.length === 0 ? (
+        <View style={s.box}>
+          <Text style={s.label}>No hikes logged yet</Text>
+          <Text style={s.small}>
+            Head to Trailhead to start a real GPS hike or record a personal walk.
+          </Text>
+        </View>
+      ) : (
+        hikes.map((e) => (
+          <Pressable
+            key={e.id}
+            onPress={() => {
+              playSfx("tap");
+              setInspectHike(e);
+              setRenameDraft(e.custom_name ?? e.trail_name);
+            }}
+            style={s.box}
+          >
+            <View style={s.between}>
+              <Text style={[s.label, { flex: 1 }]}>{e.trail_name}</Text>
+              <Text
+                style={[
+                  s.kicker,
+                  { color: e.gps_verified ? pine : sienna },
+                ]}
+              >
+                {e.is_custom
+                  ? "PERSONAL · PRIVATE"
+                  : e.gps_verified
+                    ? "GPS VERIFIED ✓"
+                    : `PARTIAL ${Math.round(e.route_coverage_pct)}%`}
+              </Text>
+            </View>
+            <Text style={s.small}>
+              {stamp(e.completed_at)} · {e.distance_mi.toFixed(2)} mi · +
+              {e.elevation_gain_ft} ft
+            </Text>
+            {!!e.rocks_found.length && (
+              <Text style={[s.small, { color: pine }]}>
+                Rocks: {e.rocks_found.join(" · ")}
+              </Text>
+            )}
+          </Pressable>
+        ))
+      )}
     </Hub>
   );
 }
+
 function TrailsScreen(p: Props) {
-  const { trails } = useCatalog();
-  const { leaders, verified, history, done, park } = useTrailclaimStore();
-  const parkTrails = trails.filter((t) => t.park_id === park.id);
-  const count = parkTrails.filter((t) => done(t.id)).length;
-  const rank = leaders.findIndex(([name]) => name === "Lee") + 1;
+  const { activePark, signatureTrails, isClaimed, parkClaimPercent } =
+    useTrailclaimStore();
+  const [leaders, setLeaders] = useState<LeaderboardEntry[]>([]);
+
+  useEffect(() => {
+    void fetchFriendsLeaderboard(90).then(setLeaders);
+  }, []);
+
+  const parkSigs = signatureTrails.filter(
+    (t) => t.park_id === activePark.park_id && t.is_signature_10,
+  );
+  const claimedCount = parkSigs.filter((t) => isClaimed(t.id)).length;
+  const pct = parkClaimPercent(activePark.park_id);
+
   return (
     <Hub {...p} kind="Trails">
-      <Text style={s.kicker}>{park.name.toUpperCase()}</Text>
-      <Text style={s.title}>Completed Trails</Text>
-      <View style={[s.pill, s.row, { backgroundColor: pine }]}>
-        <Crown size={17} color={gold} />
-        <Text style={[s.small, { color: cream }]}>
-          90-Day Crown · {rank ? "#" + rank : "Unranked"} · Sample
-        </Text>
-      </View>
+      <Text style={s.kicker}>{activePark.name.toUpperCase()}</Text>
+      <Text style={s.title}>Signature Park Crown</Text>
       <Text style={s.label}>
-        {count} / {parkTrails.length} Trails Completed
+        {claimedCount} / {Math.max(1, parkSigs.length)} Signature Trails Claimed ({pct}%)
       </Text>
-      <Meter value={(count / Math.max(1, parkTrails.length)) * 100} />
-      {parkTrails.map((t) => {
-        const local = history.find((h) => h.trail.id === t.id);
-        const record = verified.find((r) => r.trailId === t.id);
+      <Meter value={pct} />
+
+      {/* REAL FRIENDS 90-DAY RANGE CROWN LEADERBOARD */}
+      <View style={s.box}>
+        <View style={s.between}>
+          <View style={[s.row, { gap: 6 }]}>
+            <Crown size={17} color={gold} />
+            <Text style={s.label}>90-Day Friends Crown</Text>
+          </View>
+          <Text style={s.small}>Live GPS Claims</Text>
+        </View>
+        {!leaders.length ? (
+          <Text style={s.small}>
+            Add friends in Campfire to compete on the 90-Day Range Crown!
+          </Text>
+        ) : (
+          leaders.map((row, idx) => (
+            <View
+              key={row.user_id}
+              style={[
+                s.between,
+                {
+                  paddingTop: 7,
+                  borderTopWidth: idx > 0 ? 1 : 0,
+                  borderColor: "#1a332614",
+                },
+              ]}
+            >
+              <View style={s.row}>
+                <Text style={[s.stat, { width: 22 }]}>#{idx + 1}</Text>
+                <Avatar
+                  name={row.display_name}
+                  uri={row.avatar_url}
+                  size={30}
+                />
+                <View>
+                  <Text style={s.label}>{row.display_name}</Text>
+                  <Text style={s.small}>
+                    {row.total_miles} mi · +{row.total_gain_ft.toLocaleString()} ft
+                  </Text>
+                </View>
+              </View>
+              <Text style={s.stat}>{row.claimed_trails} claimed</Text>
+            </View>
+          ))
+        )}
+      </View>
+
+      {parkSigs.map((t) => {
+        const claimed = isClaimed(t.id);
         return (
           <View key={t.id} style={s.box}>
-            <Image
-              source={scene(t).image}
-              style={{ width: "100%", height: 125, borderRadius: 12 }}
-            />
-            <Text style={s.sub}>{title(t)}</Text>
-            <Text style={s.small}>
-              {t.distance_mi} mi · +{t.elevation_gain_ft} ft · {t.difficulty}
-            </Text>
-            {local ? (
-              <Text style={s.label}>
-                {local.simulation ? "Demo" : "GPS Recorded"} ·{" "}
-                {new Date(local.date).toLocaleDateString()}
+            <View style={s.between}>
+              <Text style={[s.sub, { flex: 1 }]}>
+                {t.name.split(" via ")[0]}
               </Text>
-            ) : record ? (
-              <Seal text="GPS Verified · Sample" />
-            ) : (
-              <Text style={s.kicker}>UNCLAIMED</Text>
-            )}
+              {claimed ? (
+                <Seal text="Claimed ✓" />
+              ) : (
+                <Text style={s.kicker}>UNCLAIMED</Text>
+              )}
+            </View>
+            <Text style={s.small}>
+              {t.distance_mi.toFixed(1)} mi · ↑{" "}
+              {t.elevation_gain_ft.toLocaleString()} ft · {t.difficulty}
+            </Text>
             <Button
               name="Preview Trail"
-              color={done(t.id) ? cream : gold}
+              color={claimed ? cream : gold}
+              style={
+                claimed ? { borderWidth: 1, borderColor: "#1a33262e" } : undefined
+              }
               on={() => p.openTrail(t.id)}
             />
           </View>
@@ -320,10 +616,17 @@ function TrailsScreen(p: Props) {
     </Hub>
   );
 }
+
 function CastlePreviewScreen(p: Props) {
   return (
-    <View style={{ flex: 1, backgroundColor: pine, justifyContent: "space-between" }}>
-      <HeaderImage kind="Castle" />
+    <View
+      style={{
+        flex: 1,
+        backgroundColor: pine,
+        justifyContent: "space-between",
+      }}
+    >
+      <HeaderImage kind="Castle" biome={p.biome} />
       <View
         style={[
           s.between,
@@ -371,26 +674,28 @@ function CastlePreviewScreen(p: Props) {
         </View>
         <Text style={[s.title, { color: cream }]}>Your Stronghold Awaits</Text>
         <Text style={[s.label, { color: "#e8e3d6", lineHeight: 21 }]}>
-          Built from your hiking milestones. Separate from your Real Rock
-          Collection.
+          Built from your real hiking milestones. Strictly separate from your
+          Real Rock Collection.
         </Text>
       </View>
     </View>
   );
 }
+
 export const destinations = [
   {
     name: "Trailhead",
     Icon: Signpost,
     Screen: TrailheadKioskScreen,
-    x: 28,
-    y: 86,
+    x: 34,
+    y: 84,
   },
-  { name: "Campfire", Icon: Flame, Screen: CampfireHubScreen, x: 68, y: 70 },
-  { name: "Rocks", Icon: Gem, Screen: RocksScreen, x: 34, y: 53 },
-  { name: "Trails", Icon: Flag, Screen: TrailsScreen, x: 30, y: 19 },
-  { name: "Castle", Icon: Castle, Screen: CastlePreviewScreen, x: 71, y: 35 },
+  { name: "Campfire", Icon: Flame, Screen: CampfireHubScreen, x: 64, y: 69 },
+  { name: "Rocks", Icon: Gem, Screen: RocksScreen, x: 74, y: 55 },
+  { name: "Trails", Icon: Flag, Screen: TrailsScreen, x: 32, y: 20 },
+  { name: "Castle", Icon: Castle, Screen: CastlePreviewScreen, x: 70, y: 34 },
   { name: "Profile", Icon: UserRound, Screen: ProfileScreen, x: 0, y: 0 },
 ] as const;
+
 export type Route =
   (typeof destinations)[number]["name"] | "Biome Switcher" | "Home";

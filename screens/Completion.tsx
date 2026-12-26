@@ -8,70 +8,106 @@ import {
   Platform,
 } from "react-native";
 import { LinearGradient } from "expo-linear-gradient";
-import { cream, pine, gold, serif, mono, ui } from "../theme/tokens";
-import { Outing, parkFor, scene, title, elapsed } from "../data/hikes";
+import { cream, pine, gold, sienna, serif, mono, ui } from "../theme/tokens";
+import { elapsed, title, type Point } from "../data/hikes";
+import type { Trail } from "../types/schema";
 import { useTrailclaimStore } from "../data/Journal";
+import { useAuth } from "../services/supabase/AuthContext";
 import { s, Rocks, Stats, Button } from "../components/Field";
 import { Topo } from "../components/Topo";
 import { Brand } from "../components/Brand";
-import { AuthSheet } from "../components/AuthSheet";
 import { exportCard } from "../components/exportCard";
-import { useAuth } from "../services/supabase/AuthContext";
+import { playSfx } from "../services/audio/soundscape";
+
+export interface CompletedOuting {
+  trail: Trail;
+  customName?: string;
+  isCustom: boolean;
+  date: number;
+  miles: number;
+  gain: number;
+  seconds: number;
+  rocks: string[];
+  rockPhotos: Record<string, string>;
+  gpsTrack: Point[];
+  isWebPreview: boolean;
+  verification?: {
+    synced: boolean;
+    gpsVerified: boolean;
+    routeCoveragePct: number;
+    summitReached: boolean;
+    status: "verified" | "partial" | "personal";
+  };
+}
 
 export function Completion({
   entry: e,
   back,
 }: {
-  entry: Outing;
+  entry: CompletedOuting;
   back: () => void;
 }) {
-  const { percent } = useTrailclaimStore();
-  const { user, syncNow, syncing } = useAuth();
+  const { parkClaimPercent, livingBiome } = useTrailclaimStore();
+  const { syncNow, syncing } = useAuth();
   const { trail: t } = e;
   const card = useRef<React.ComponentRef<typeof View>>(null);
   const [sharing, share] = useState(false);
-  const [authOpen, setAuthOpen] = useState(false);
   const [message, set] = useState("");
-  const before = percent(t.park_id, 1),
-    after = percent(t.park_id);
-  const fill = useRef(new Animated.Value(before)).current;
+  const after = parkClaimPercent(t.park_id);
+  const fill = useRef(new Animated.Value(Math.max(0, after - 10))).current;
+
   useEffect(() => {
+    playSfx("claim");
     Animated.timing(fill, {
       toValue: after,
       duration: 900,
       useNativeDriver: false,
     }).start();
   }, [fill, after]);
-  const badge = e.recorded
-    ? "RECORDING SAVED"
-    : t.is_summit
-      ? "SUMMIT CLAIMED"
-      : "TRAIL COMPLETE";
+
+  const displayName = e.isCustom
+    ? e.customName || t.name || "Personal Trail"
+    : title(t);
+  const parkName = t.park_name || t.area_name || "Trailclaim Territory";
   const v = e.verification;
-  const tag = e.simulation
-    ? "DEMO · NOT VERIFIED"
-    : v?.synced && v.gpsVerified
-      ? `GPS VERIFIED · ${Math.round(v.routeCoveragePct)}% MATCH`
-      : v?.synced
-        ? `RECORDED · ${Math.round(v.routeCoveragePct)}% MATCH`
-        : "SAVED OFFLINE · PENDING SYNC";
+  const badge = e.isCustom
+    ? "PERSONAL WALK SAVED"
+    : v?.gpsVerified
+      ? t.is_summit
+        ? "SUMMIT CLAIMED"
+        : "TRAIL CLAIMED"
+      : "HIKE LOGGED";
+
+  const tag = e.isWebPreview
+    ? "WEB PREVIEW"
+    : e.isCustom
+      ? v?.synced
+        ? "SAVED TO YOUR ACCOUNT · PRIVATE"
+        : "SAVED OFFLINE · PENDING SYNC"
+      : v?.synced && v.gpsVerified
+        ? `GPS VERIFIED · ${Math.round(v.routeCoveragePct)}% MATCH`
+        : v?.synced
+          ? `PARTIAL HIKE · ${Math.round(v.routeCoveragePct)}% MATCH`
+          : "SAVED OFFLINE · PENDING SYNC";
+
   const items: [string, string][] = [
     ["Distance", e.miles.toFixed(2) + " mi"],
     ["Elevation", "+" + e.gain + " ft"],
     ["Time", elapsed(e.seconds)],
   ];
-  const park = parkFor(t).name;
-  const deltaPct = Math.max(0, after - before);
   const rockLabel = e.rocks.length === 1 ? "ROCK" : "ROCKS";
-  const parkSummary = `${after}% PARK CLAIMED · ${e.rocks.length} ${rockLabel} LOGGED`;
+  const parkSummary = e.isCustom
+    ? `PERSONAL GOLD ROUTE · ${e.rocks.length} ${rockLabel} LOGGED`
+    : `${after}% PARK CROWN · ${e.rocks.length} ${rockLabel} LOGGED`;
+
   async function send() {
     if (!card.current) return;
     set("");
     try {
       await exportCard(card.current, {
-        image: scene(t).image,
-        name: title(t),
-        park,
+        image: livingBiome.image,
+        name: displayName,
+        park: parkName,
         stats:
           e.miles.toFixed(2) +
           " MI  |  +" +
@@ -86,7 +122,8 @@ export function Completion({
       set("Sharing unavailable. Take a screenshot of your card.");
     }
   }
-  if (sharing)
+
+  if (sharing) {
     return (
       <ScrollView
         contentContainerStyle={{
@@ -125,14 +162,24 @@ export function Completion({
                   letterSpacing: 1.5,
                 }}
               >
-                {t.is_summit ? "SUMMIT CLAIM CARD" : "TRAIL CLAIM CARD"}
+                {badge}
               </Text>
             </View>
             <View style={{ height: "48%", width: "100%", overflow: "hidden" }}>
-              <Image
-                source={scene(t).image}
-                style={{ width: "100%", height: "100%" }}
-              />
+              {e.gpsTrack.length >= 2 ? (
+                <Topo
+                  interactive={false}
+                  showUserLocation={false}
+                  trail={e.isCustom ? null : t}
+                  track={e.gpsTrack}
+                  native
+                />
+              ) : (
+                <Image
+                  source={livingBiome.image}
+                  style={{ width: "100%", height: "100%" }}
+                />
+              )}
               <LinearGradient
                 colors={["transparent", "#081c1544"]}
                 style={s.photo}
@@ -149,7 +196,7 @@ export function Completion({
                   textAlign: "center",
                 }}
               >
-                {title(t).toUpperCase()} · +{t.elevation_gain_ft.toLocaleString()} FT
+                {displayName.toUpperCase()}
               </Text>
               <View style={{ height: 1, backgroundColor: gold }} />
               <View style={s.between}>
@@ -212,14 +259,8 @@ export function Completion({
               </Text>
             </View>
             <View style={[s.between, { paddingHorizontal: 14 }]}>
-              <Text
-                style={{
-                  fontFamily: mono,
-                  fontSize: 10,
-                  color: "#b6c2b8",
-                }}
-              >
-                01 / {tag}
+              <Text style={{ fontFamily: mono, fontSize: 10, color: "#b6c2b8" }}>
+                {tag}
               </Text>
               <Brand small />
             </View>
@@ -234,48 +275,59 @@ export function Completion({
         <Button name="Back to results" color={cream} on={() => share(false)} />
       </ScrollView>
     );
+  }
+
   return (
-    <ScrollView style={s.body} contentContainerStyle={{ paddingBottom: 16 }}>
+    <ScrollView style={s.body} contentContainerStyle={{ paddingBottom: 24 }}>
       <View style={{ height: 267 }}>
         <Topo
           interactive={false}
-          trail={e.recorded && e.gpsTrack?.length ? null : t}
-          fraction={e.simulation ? 0 : 1}
-          track={e.gpsTrack ?? []}
-          native={Boolean(e.gpsTrack?.length)}
+          showUserLocation={false}
+          trail={e.isCustom && e.gpsTrack.length >= 2 ? null : t}
+          fraction={e.isWebPreview ? 0 : 1}
+          track={e.gpsTrack}
+          native={e.gpsTrack.length >= 2}
         />
-        <View style={[s.pill, { margin: 18 }]}>
-          <Text style={s.label}>✓ {tag}</Text>
+        <View
+          style={[
+            s.pill,
+            {
+              margin: 16,
+              backgroundColor: v?.gpsVerified ? gold : pine,
+              zIndex: 10,
+            },
+          ]}
+        >
+          <Text style={[s.label, { color: v?.gpsVerified ? pine : cream }]}>
+            ✓ {tag}
+          </Text>
         </View>
       </View>
+
       <View style={[s.sheet, { marginTop: -22 }]}>
         <Text style={s.kicker}>{badge}</Text>
         <View style={s.row}>
           <View style={{ flex: 1 }}>
-            <Text style={s.title}>{title(t)}</Text>
-            <Text style={s.small}>{park}</Text>
+            <Text style={s.title}>{displayName}</Text>
+            <Text style={s.small}>
+              {e.isCustom ? "Private Personal Route · Lights Up Gold in Your Territory" : parkName}
+            </Text>
           </View>
           <Image
-            source={scene(t).image}
-            style={{ width: 68, height: 68, borderRadius: 14 }}
+            source={livingBiome.image}
+            style={{ width: 64, height: 64, borderRadius: 14 }}
           />
         </View>
-        {!e.recorded && (
+
+        {!e.isCustom && (
           <View style={{ gap: 8 }}>
             <View style={s.between}>
               <Text style={s.label}>
-                {park}: {before}% → {after}%
+                {parkName} Crown: {after}%
               </Text>
-              <View
-                style={[
-                  s.pill,
-                  { backgroundColor: "#efe7d3", paddingVertical: 4 },
-                ]}
-              >
-                <Text style={[s.small, { color: pine }]}>
-                  +{deltaPct}% Territory
-                </Text>
-              </View>
+              <Text style={[s.small, { color: v?.gpsVerified ? pine : sienna }]}>
+                {v?.gpsVerified ? "Signature Verified ✓" : "Needs 75% route match to claim"}
+              </Text>
             </View>
             <View
               style={{
@@ -298,51 +350,38 @@ export function Completion({
             </View>
           </View>
         )}
+
         <Stats items={items} />
         <View style={s.line} />
+
         <Text style={s.sub}>
-          {e.rocks.length
-            ? "Added to Your Rock Collection"
-            : "Rocks along this trail"}
+          {e.rocks.length ? "Rocks Logged on This Hike" : "Trail Geology"}
         </Text>
-        <Rocks
-          names={e.rocks.length ? e.rocks : t.expected_rocks.slice(0, 3)}
-          photos={e.rockPhotos}
-        />
-        <Text style={s.small}>
-          {!e.rocks.length
-            ? "No rocks scanned on this hike. Showing field guide samples. "
-            : "Kept Forever • Separate from Game Inventory. "}
-          {e.simulation
-            ? "Demo mode — walk outdoors on your phone to earn GPS Verified."
-            : v?.synced && v.gpsVerified
-              ? "Verified via PostGIS against real trail geometry."
-              : v?.synced
-                ? "Synced to cloud — 80% trail match & summit proximity needed for GPS Verified."
-                : "Saved to device SQLite — will sync & verify when signed in online."}
-        </Text>
-        {!e.simulation && !v?.synced && (
+        {e.rocks.length ? (
+          <Rocks names={e.rocks} photos={e.rockPhotos} />
+        ) : (
+          <Text style={s.small}>
+            No rocks scanned on this outing. Tap Scan Rock on your next hike to
+            build your Real Rock Collection (kept forever, separate from Castle).
+          </Text>
+        )}
+
+        {!e.isWebPreview && !v?.synced && (
           <Button
-            name={
-              user
-                ? syncing
-                  ? "Syncing..."
-                  : "Sync & Verify Hike"
-                : "Sign In to Sync & Verify"
-            }
+            name={syncing ? "Syncing..." : "Retry Cloud Sync"}
             color={cream}
             style={{ borderWidth: 1, borderColor: "#1a33262e" }}
             disabled={syncing}
-            on={() => (user ? void syncNow() : setAuthOpen(true))}
+            on={() => void syncNow()}
           />
         )}
+
         <Button
-          name="Share Claim Card"
+          name="Share 4:5 Claim Card"
           on={() => share(true)}
           color={gold}
         />
         <Button name="Return to Territory" on={back} />
-        <AuthSheet visible={authOpen} close={() => setAuthOpen(false)} />
       </View>
     </ScrollView>
   );

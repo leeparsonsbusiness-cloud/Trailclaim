@@ -9,6 +9,7 @@ import {
   readSessionBreadcrumbs,
 } from "../services/gps/backgroundTracker";
 import { appendBreadcrumb } from "../services/offline/offlineDb";
+import { hapticWarning } from "../services/audio/soundscape";
 
 // Live GPS runs on native iOS/Android only — no fake 60s auto-walk on web.
 export const isWebPreview = Platform.OS === "web";
@@ -163,7 +164,12 @@ export function useHike(trail: Trail, active: boolean, isCustomRecording = false
 
     async function start() {
       signal("Acquiring GPS");
-      const bgResult = await startBackgroundTracking(sessionId, trail.id);
+      const bgResult = await startBackgroundTracking(
+        sessionId,
+        isCustomRecording ? null : trail.id,
+        trail.name,
+        isCustomRecording,
+      );
       if (stopped) return;
       if (bgResult.mode === "denied") {
         signal("Enable location in Settings");
@@ -203,6 +209,7 @@ export function useHike(trail: Trail, active: boolean, isCustomRecording = false
             setOffTrailFt(ft);
             if (ft !== null && ft > 150 && Date.now() - lastBuzzRef.current > 30000) {
               lastBuzzRef.current = Date.now();
+              hapticWarning();
               Vibration.vibrate(250);
             }
           }

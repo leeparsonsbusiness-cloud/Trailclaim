@@ -4,12 +4,20 @@
     "slug": "trailclaim",
     "version": "1.0.0",
     "icon": "./assets/icon.png",
+    "runtimeVersion": {
+      "policy": "appVersion"
+    },
+    "updates": {
+      "url": "https://u.expo.dev/94752de5-ae7b-483c-a36c-91b46321d296"
+    },
     "ios": {
       "supportsTablet": true,
       "bundleIdentifier": "com.trailclaim.app",
+      "usesAppleSignIn": true,
       "infoPlist": {
         "UIBackgroundModes": [
-          "location"
+          "location",
+          "remote-notification"
         ],
         "ITSAppUsesNonExemptEncryption": false
       }
@@ -49,6 +57,21 @@
       ],
       "expo-asset",
       "expo-sqlite",
+      [
+        "expo-audio",
+        {
+          "microphonePermission": false,
+          "recordAudioAndroid": false,
+          "enableBackgroundPlayback": false
+        }
+      ],
+      "expo-apple-authentication",
+      [
+        "expo-notifications",
+        {
+          "color": "#1A3326"
+        }
+      ],
       "@maplibre/maplibre-react-native"
     ],
     "extra": {
