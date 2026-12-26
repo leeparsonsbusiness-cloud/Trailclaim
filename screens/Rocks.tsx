@@ -43,6 +43,7 @@ import {
   enqueueOfflineRockScan,
   identifyRockWithAi,
   listOfflineRockQueue,
+  removeOfflineRockScan,
   saveRockSpecimen,
   sendDirectMessage,
   updateRockNotes,
@@ -119,7 +120,8 @@ export function Sample({
 }
 
 export function RocksScreen(p: Props) {
-  const { user, profile, syncNow, syncing, refreshQueue } = useAuth();
+  const { user, profile, syncNow, syncing, lastSyncNote, refreshQueue } =
+    useAuth();
   const { rocks, friendships, activePark, livingBiome, refreshAll } =
     useTrailclaimStore();
   const [tab, setTab] = useState(0);
@@ -239,9 +241,9 @@ export function RocksScreen(p: Props) {
     }
     const picked =
       source === "camera"
-        ? await ImagePicker.launchCameraAsync({ quality: 0.65, base64: true })
+        ? await ImagePicker.launchCameraAsync({ quality: 0.4, base64: true })
         : await ImagePicker.launchImageLibraryAsync({
-            quality: 0.65,
+            quality: 0.4,
             base64: true,
           });
     if (picked.canceled || !picked.assets?.[0]) return;
@@ -256,13 +258,14 @@ export function RocksScreen(p: Props) {
       const aiRes = asset.base64
         ? await identifyRockWithAi({
             photoBase64: asset.base64,
+            mimeType: asset.mimeType ?? "image/jpeg",
             lat: coord ? coord[1] : null,
             lng: coord ? coord[0] : null,
             expectedRocks: activeCatalog.specimens.map((x) => x.name),
           })
         : { error: "Could not read photo data." };
 
-      if (aiRes.error || !aiRes.rock_name) {
+      if (aiRes.isOffline) {
         await enqueueOfflineRockScan({
           localId: `rock-${Date.now()}`,
           photoUri: asset.uri,
@@ -276,6 +279,15 @@ export function RocksScreen(p: Props) {
         await Promise.all([reloadQueue(), refreshQueue()]);
         setScanMsg(
           "Saved to your Offline Queue — it will identify automatically as soon as you're back in service.",
+        );
+        return;
+      }
+
+      if (aiRes.error || !aiRes.rock_name) {
+        setScanMsg(
+          aiRes.error
+            ? `Scanner error: ${aiRes.error}`
+            : "Could not identify that photo. Try a closer shot in bright daylight.",
         );
         return;
       }
@@ -890,6 +902,9 @@ export function RocksScreen(p: Props) {
                   </Text>
                 </Pressable>
               </View>
+              {!!lastSyncNote && (
+                <Text style={[s.small, { color: sienna }]}>{lastSyncNote}</Text>
+              )}
               {offlineQueue.map((q) => (
                 <View key={q.localId} style={[s.row, { gap: 10 }]}>
                   <Image
@@ -902,6 +917,25 @@ export function RocksScreen(p: Props) {
                     </Text>
                     <Text style={s.small}>{stamp(q.capturedAt)}</Text>
                   </View>
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel="Remove queued rock"
+                    onPress={() =>
+                      void removeOfflineRockScan(q.localId).then(() =>
+                        Promise.all([reloadQueue(), refreshQueue()]),
+                      )
+                    }
+                    style={{
+                      width: 34,
+                      height: 34,
+                      borderRadius: 17,
+                      backgroundColor: "#f3e3db",
+                      alignItems: "center",
+                      justifyContent: "center",
+                    }}
+                  >
+                    <Trash2 size={15} color={sienna} />
+                  </Pressable>
                 </View>
               ))}
             </View>

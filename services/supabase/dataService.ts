@@ -365,6 +365,9 @@ export interface RockIdentifyResponse {
   tie_breaker_tip?: string | null;
   error?: string;
   message?: string;
+  detail?: string;
+  gemini_status?: number;
+  isOffline?: boolean;
 }
 
 export async function identifyRockWithAi(input: {
@@ -375,7 +378,7 @@ export async function identifyRockWithAi(input: {
   trailId?: string | null;
   expectedRocks?: string[];
 }): Promise<RockIdentifyResponse> {
-  if (!supabase) return { error: "Supabase not configured" };
+  if (!supabase) return { error: "Supabase not configured", isOffline: true };
   try {
     const { data, error } = await supabase.functions.invoke("identify-rock", {
       body: {
@@ -388,11 +391,49 @@ export async function identifyRockWithAi(input: {
       },
     });
     if (error) {
-      return { error: error.message || "AI Rock Scanner unavailable" };
+      // Extract real JSON error payload from Supabase FunctionsHttpError if available
+      let serverErr = "";
+      let serverStatus: number | undefined;
+      let detail = "";
+      const errObj = error as unknown as {
+        name?: string;
+        message?: string;
+        context?: { status?: number; json?: () => Promise<Record<string, unknown>> };
+      };
+      if (errObj.context) {
+        serverStatus = errObj.context.status;
+        if (typeof errObj.context.json === "function") {
+          try {
+            const parsed = await errObj.context.json();
+            if (typeof parsed?.error === "string") serverErr = parsed.error;
+            if (typeof parsed?.detail === "string") detail = parsed.detail;
+            if (typeof parsed?.gemini_status === "number") {
+              serverStatus = parsed.gemini_status;
+            }
+          } catch {
+            // ignore non-JSON body
+          }
+        }
+      }
+      const isFetchFailure =
+        errObj.name === "FunctionsFetchError" ||
+        /network|fetch|offline|timed out|failed to send/i.test(
+          errObj.message ?? "",
+        );
+      return {
+        error: serverErr || errObj.message || "AI Rock Scanner unavailable",
+        detail: detail || undefined,
+        gemini_status: serverStatus,
+        isOffline: isFetchFailure,
+      };
     }
     return (data ?? {}) as RockIdentifyResponse;
   } catch (e) {
-    return { error: String(e) };
+    const msg = String(e);
+    return {
+      error: msg,
+      isOffline: /network|fetch|offline|timed out/i.test(msg),
+    };
   }
 }
 

@@ -951,11 +951,11 @@ export function TrailheadKioskScreen({
       const picked =
         source === "camera"
           ? await ImagePicker.launchCameraAsync({
-              quality: 0.65,
+              quality: 0.4,
               base64: true,
             })
           : await ImagePicker.launchImageLibraryAsync({
-              quality: 0.65,
+              quality: 0.4,
               base64: true,
             });
       if (picked.canceled || !picked.assets?.[0]) return;
@@ -971,6 +971,7 @@ export function TrailheadKioskScreen({
       const aiRes = asset.base64
         ? await identifyRockWithAi({
             photoBase64: asset.base64,
+            mimeType: asset.mimeType ?? "image/jpeg",
             lat: pt ? pt[1] : activeTrail.head_lat ?? null,
             lng: pt ? pt[0] : activeTrail.head_lng ?? null,
             trailId: recorded ? null : activeTrail.id,
@@ -978,8 +979,8 @@ export function TrailheadKioskScreen({
           })
         : { error: "Missing image data" };
 
-      if (aiRes.error || !aiRes.rock_name) {
-        // Offline or API key pending -> queue cleanly in SQLite/AsyncStorage!
+      if (aiRes.isOffline) {
+        // Offline -> queue cleanly so it auto-identifies once signal returns!
         await enqueueOfflineRockScan({
           localId: `rock-${Date.now()}`,
           photoUri: asset.uri,
@@ -993,9 +994,16 @@ export function TrailheadKioskScreen({
         });
         await refreshQueue();
         setScanNotice(
-          aiRes.error === "GEMINI_API_KEY_NOT_SET"
-            ? "Photo saved! Waiting for GEMINI_API_KEY secret in Supabase to auto-identify."
-            : "Saved offline! Photo will auto-identify once back in service.",
+          "Saved offline! Photo will auto-identify once back in service.",
+        );
+        return;
+      }
+
+      if (aiRes.error || !aiRes.rock_name) {
+        setScanNotice(
+          aiRes.error
+            ? `Scanner error: ${aiRes.error}`
+            : "Could not identify that rock. Try a closer photo in good light.",
         );
         return;
       }

@@ -16,6 +16,8 @@ import Copy from "lucide-react-native/icons/copy";
 import X from "lucide-react-native/icons/x";
 import Heart from "lucide-react-native/icons/heart";
 import Calendar from "lucide-react-native/icons/calendar";
+import ChevronLeft from "lucide-react-native/icons/chevron-left";
+import ChevronRight from "lucide-react-native/icons/chevron-right";
 import Send from "lucide-react-native/icons/send";
 import Share2 from "lucide-react-native/icons/share-2";
 import MapPin from "lucide-react-native/icons/map-pin";
@@ -112,6 +114,33 @@ const TIME_CHOICES = [
   { key: "16:00", label: "4:00 PM", hour: 16, min: 0 },
 ] as const;
 
+const CUSTOM_HOURS = [5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20];
+const CUSTOM_MINS = [0, 15, 30, 45];
+const WEEKDAYS = ["Su", "Mo", "Tu", "We", "Th", "Fr", "Sa"];
+
+function formatHour12(hour: number, min: number): string {
+  const ampm = hour >= 12 ? "PM" : "AM";
+  const h12 = hour % 12 || 12;
+  return `${h12}:${String(min).padStart(2, "0")} ${ampm}`;
+}
+
+function buildMonthGrid(year: number, month: number): (Date | null)[] {
+  const firstDay = new Date(year, month, 1).getDay();
+  const daysInMonth = new Date(year, month + 1, 0).getDate();
+  const cells: (Date | null)[] = [];
+  for (let i = 0; i < firstDay; i++) cells.push(null);
+  for (let d = 1; d <= daysInMonth; d++) cells.push(new Date(year, month, d));
+  return cells;
+}
+
+function isSameCalendarDay(a: Date, b: Date): boolean {
+  return (
+    a.getFullYear() === b.getFullYear() &&
+    a.getMonth() === b.getMonth() &&
+    a.getDate() === b.getDate()
+  );
+}
+
 export function CampfireHubScreen(p: Props) {
   const { user, profile } = useAuth();
   const {
@@ -161,7 +190,21 @@ export function CampfireHubScreen(p: Props) {
   const [creatingEvent, setCreatingEvent] = useState(false);
   const [evTitle, setEvTitle] = useState("");
   const [evDayKey, setEvDayKey] = useState("sat");
+  const [evCustomDate, setEvCustomDate] = useState<Date>(() => {
+    const d = new Date();
+    d.setDate(d.getDate() + 3);
+    d.setHours(0, 0, 0, 0);
+    return d;
+  });
+  const [calMonth, setCalMonth] = useState<{ year: number; month: number }>(
+    () => {
+      const now = new Date();
+      return { year: now.getFullYear(), month: now.getMonth() };
+    },
+  );
   const [evTimeKey, setEvTimeKey] = useState<string>("08:30");
+  const [evCustomHour, setEvCustomHour] = useState<number>(9);
+  const [evCustomMin, setEvCustomMin] = useState<number>(0);
   const [evNote, setEvNote] = useState("");
   const [evTrailId, setEvTrailId] = useState<string | null>(null);
   const [evTrailQ, setEvTrailQ] = useState("");
@@ -406,17 +449,27 @@ export function CampfireHubScreen(p: Props) {
     }
   }
 
+  const resolvedEventDate = useMemo(() => {
+    const base =
+      evDayKey === "custom"
+        ? new Date(evCustomDate)
+        : new Date((dayChoices.find((d) => d.key === evDayKey) ?? dayChoices[1]).date);
+    if (evTimeKey === "custom") {
+      base.setHours(evCustomHour, evCustomMin, 0, 0);
+    } else {
+      const t = TIME_CHOICES.find((x) => x.key === evTimeKey) ?? TIME_CHOICES[1];
+      base.setHours(t.hour, t.min, 0, 0);
+    }
+    return base;
+  }, [evDayKey, evCustomDate, dayChoices, evTimeKey, evCustomHour, evCustomMin]);
+
   async function handleCreateEvent() {
     if (!user || !evTitle.trim()) {
       setEvErr("Enter an event title.");
       return;
     }
     setEvErr("");
-    const dayObj = dayChoices.find((d) => d.key === evDayKey) ?? dayChoices[1];
-    const timeObj =
-      TIME_CHOICES.find((t) => t.key === evTimeKey) ?? TIME_CHOICES[1];
-    const dt = new Date(dayObj.date);
-    dt.setHours(timeObj.hour, timeObj.min, 0, 0);
+    const dt = resolvedEventDate;
 
     const trail =
       evTrailChoices.find((t) => t.id === evTrailId) ??
@@ -1148,9 +1201,25 @@ export function CampfireHubScreen(p: Props) {
                 style={[s.box, s.label, { padding: 12 }, webNoOutline]}
               />
 
-              {/* Fast 2-Tap Day & Time Pickers (No raw ISO typing!) */}
-              <View style={{ gap: 6 }}>
-                <Text style={s.kicker}>WHEN</Text>
+              {/* Fast 2-Tap Day & Time Pickers + Full Custom Date Calendar */}
+              <View style={{ gap: 8 }}>
+                <View style={s.between}>
+                  <Text style={s.kicker}>WHEN</Text>
+                  <Text style={[s.small, { color: pine, fontSize: 11.5 }]}>
+                    {resolvedEventDate.toLocaleDateString("en-US", {
+                      weekday: "short",
+                      month: "short",
+                      day: "numeric",
+                      year: "numeric",
+                    })}{" "}
+                    ·{" "}
+                    {resolvedEventDate.toLocaleTimeString("en-US", {
+                      hour: "numeric",
+                      minute: "2-digit",
+                    })}
+                  </Text>
+                </View>
+
                 <ScrollView
                   horizontal
                   showsHorizontalScrollIndicator={false}
@@ -1185,7 +1254,216 @@ export function CampfireHubScreen(p: Props) {
                       </Pressable>
                     );
                   })}
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel="Pick custom date"
+                    onPress={() => {
+                      playSfx("tap");
+                      setEvDayKey("custom");
+                      setCalMonth({
+                        year: evCustomDate.getFullYear(),
+                        month: evCustomDate.getMonth(),
+                      });
+                    }}
+                    style={{
+                      backgroundColor: evDayKey === "custom" ? pine : "#efeae0",
+                      borderRadius: 16,
+                      paddingHorizontal: 12,
+                      minHeight: 36,
+                      flexDirection: "row",
+                      alignItems: "center",
+                      gap: 5,
+                      borderWidth: 1,
+                      borderColor: evDayKey === "custom" ? gold : "#1a332624",
+                    }}
+                  >
+                    <Calendar
+                      size={13}
+                      color={evDayKey === "custom" ? gold : pine}
+                    />
+                    <Text
+                      style={{
+                        fontFamily: ui,
+                        fontSize: 11.5,
+                        color: evDayKey === "custom" ? cream : pine,
+                      }}
+                    >
+                      {evDayKey === "custom"
+                        ? evCustomDate.toLocaleDateString("en-US", {
+                            month: "short",
+                            day: "numeric",
+                          })
+                        : "+ Pick Date"}
+                    </Text>
+                  </Pressable>
                 </ScrollView>
+
+                {/* Inline Interactive Calendar when + Pick Date is active */}
+                {evDayKey === "custom" && (() => {
+                  const todayStart = new Date();
+                  todayStart.setHours(0, 0, 0, 0);
+                  const cells = buildMonthGrid(calMonth.year, calMonth.month);
+                  const monthTitle = new Date(
+                    calMonth.year,
+                    calMonth.month,
+                    1,
+                  ).toLocaleDateString("en-US", {
+                    month: "long",
+                    year: "numeric",
+                  });
+                  const isCurrentMonth =
+                    calMonth.year === todayStart.getFullYear() &&
+                    calMonth.month === todayStart.getMonth();
+
+                  return (
+                    <View
+                      style={{
+                        backgroundColor: "#f6f1e6",
+                        borderRadius: 14,
+                        padding: 10,
+                        borderWidth: 1,
+                        borderColor: "#1a332620",
+                        gap: 8,
+                      }}
+                    >
+                      <View style={s.between}>
+                        <Pressable
+                          accessibilityRole="button"
+                          accessibilityLabel="Previous month"
+                          disabled={isCurrentMonth}
+                          onPress={() => {
+                            playSfx("tap");
+                            setCalMonth((m) =>
+                              m.month === 0
+                                ? { year: m.year - 1, month: 11 }
+                                : { year: m.year, month: m.month - 1 },
+                            );
+                          }}
+                          style={{
+                            width: 32,
+                            height: 32,
+                            borderRadius: 16,
+                            backgroundColor: "#e8e3d6",
+                            alignItems: "center",
+                            justifyContent: "center",
+                            opacity: isCurrentMonth ? 0.35 : 1,
+                          }}
+                        >
+                          <ChevronLeft size={16} color={pine} />
+                        </Pressable>
+                        <Text style={[s.label, { fontSize: 13.5 }]}>
+                          {monthTitle}
+                        </Text>
+                        <Pressable
+                          accessibilityRole="button"
+                          accessibilityLabel="Next month"
+                          onPress={() => {
+                            playSfx("tap");
+                            setCalMonth((m) =>
+                              m.month === 11
+                                ? { year: m.year + 1, month: 0 }
+                                : { year: m.year, month: m.month + 1 },
+                            );
+                          }}
+                          style={{
+                            width: 32,
+                            height: 32,
+                            borderRadius: 16,
+                            backgroundColor: "#e8e3d6",
+                            alignItems: "center",
+                            justifyContent: "center",
+                          }}
+                        >
+                          <ChevronRight size={16} color={pine} />
+                        </Pressable>
+                      </View>
+
+                      <View style={{ flexDirection: "row" }}>
+                        {WEEKDAYS.map((wd) => (
+                          <Text
+                            key={wd}
+                            style={{
+                              flex: 1,
+                              textAlign: "center",
+                              fontFamily: ui,
+                              fontSize: 10,
+                              color: "#6b776b",
+                            }}
+                          >
+                            {wd}
+                          </Text>
+                        ))}
+                      </View>
+
+                      <View
+                        style={{
+                          flexDirection: "row",
+                          flexWrap: "wrap",
+                        }}
+                      >
+                        {cells.map((cell, idx) => {
+                          if (!cell) {
+                            return (
+                              <View
+                                key={`empty-${idx}`}
+                                style={{ width: "14.28%", height: 34 }}
+                              />
+                            );
+                          }
+                          const isPast = cell.getTime() < todayStart.getTime();
+                          const isPicked = isSameCalendarDay(cell, evCustomDate);
+                          const isToday = isSameCalendarDay(cell, todayStart);
+                          return (
+                            <Pressable
+                              key={cell.toISOString()}
+                              accessibilityRole="button"
+                              accessibilityLabel={cell.toDateString()}
+                              disabled={isPast}
+                              onPress={() => {
+                                playSfx("tap");
+                                setEvCustomDate(cell);
+                              }}
+                              style={{
+                                width: "14.28%",
+                                height: 34,
+                                alignItems: "center",
+                                justifyContent: "center",
+                              }}
+                            >
+                              <View
+                                style={{
+                                  width: 30,
+                                  height: 30,
+                                  borderRadius: 15,
+                                  alignItems: "center",
+                                  justifyContent: "center",
+                                  backgroundColor: isPicked
+                                    ? gold
+                                    : isToday
+                                      ? "#e2dccd"
+                                      : "transparent",
+                                  opacity: isPast ? 0.3 : 1,
+                                }}
+                              >
+                                <Text
+                                  style={{
+                                    fontFamily: ui,
+                                    fontSize: 12,
+                                    color: pine,
+                                    fontWeight: isPicked ? "700" : "500",
+                                  }}
+                                >
+                                  {cell.getDate()}
+                                </Text>
+                              </View>
+                            </Pressable>
+                          );
+                        })}
+                      </View>
+                    </View>
+                  );
+                })()}
+
                 <ScrollView
                   horizontal
                   showsHorizontalScrollIndicator={false}
@@ -1214,7 +1492,113 @@ export function CampfireHubScreen(p: Props) {
                       </Pressable>
                     );
                   })}
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel="Pick custom time"
+                    onPress={() => {
+                      playSfx("tap");
+                      setEvTimeKey("custom");
+                    }}
+                    style={{
+                      backgroundColor: evTimeKey === "custom" ? gold : "#efeae0",
+                      borderRadius: 16,
+                      paddingHorizontal: 12,
+                      minHeight: 34,
+                      justifyContent: "center",
+                      borderWidth: 1,
+                      borderColor: evTimeKey === "custom" ? pine : "#1a332620",
+                    }}
+                  >
+                    <Text style={{ fontFamily: ui, fontSize: 11.5, color: pine }}>
+                      {evTimeKey === "custom"
+                        ? formatHour12(evCustomHour, evCustomMin)
+                        : "Custom Time"}
+                    </Text>
+                  </Pressable>
                 </ScrollView>
+
+                {evTimeKey === "custom" && (
+                  <View
+                    style={{
+                      backgroundColor: "#f6f1e6",
+                      borderRadius: 12,
+                      padding: 9,
+                      gap: 7,
+                      borderWidth: 1,
+                      borderColor: "#1a33261a",
+                    }}
+                  >
+                    <ScrollView
+                      horizontal
+                      showsHorizontalScrollIndicator={false}
+                      contentContainerStyle={{ gap: 6 }}
+                    >
+                      {CUSTOM_HOURS.map((h) => {
+                        const on = evCustomHour === h;
+                        const h12 = h % 12 || 12;
+                        const suf = h >= 12 ? "PM" : "AM";
+                        return (
+                          <Pressable
+                            key={h}
+                            onPress={() => {
+                              playSfx("tap");
+                              setEvCustomHour(h);
+                            }}
+                            style={{
+                              backgroundColor: on ? pine : "#e8e3d6",
+                              borderRadius: 12,
+                              paddingHorizontal: 10,
+                              minHeight: 30,
+                              justifyContent: "center",
+                            }}
+                          >
+                            <Text
+                              style={{
+                                fontFamily: ui,
+                                fontSize: 11,
+                                color: on ? cream : pine,
+                              }}
+                            >
+                              {h12} {suf}
+                            </Text>
+                          </Pressable>
+                        );
+                      })}
+                    </ScrollView>
+                    <View style={[s.row, { gap: 6 }]}>
+                      {CUSTOM_MINS.map((m) => {
+                        const on = evCustomMin === m;
+                        return (
+                          <Pressable
+                            key={m}
+                            onPress={() => {
+                              playSfx("tap");
+                              setEvCustomMin(m);
+                            }}
+                            style={{
+                              flex: 1,
+                              backgroundColor: on ? gold : "#e8e3d6",
+                              borderRadius: 12,
+                              minHeight: 30,
+                              alignItems: "center",
+                              justifyContent: "center",
+                            }}
+                          >
+                            <Text
+                              style={{
+                                fontFamily: ui,
+                                fontSize: 11.5,
+                                color: pine,
+                              }}
+                            >
+                              :{String(m).padStart(2, "0")}
+                            </Text>
+                          </Pressable>
+                        );
+                      })}
+                    </View>
+                  </View>
+                )}
               </View>
 
               <TextInput

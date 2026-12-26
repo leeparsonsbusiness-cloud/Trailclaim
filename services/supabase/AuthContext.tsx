@@ -167,8 +167,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const syncOfflineRocks = useCallback(async (uid: string) => {
     const queued = await listOfflineRockQueue();
     let identified = 0;
+    let lastError = "";
     for (const item of queued) {
-      if (!item.photoBase64) continue;
+      if (!item.photoBase64) {
+        await removeOfflineRockScan(item.localId);
+        continue;
+      }
       const res = await identifyRockWithAi({
         photoBase64: item.photoBase64,
         lat: item.lat,
@@ -176,7 +180,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         trailId: item.trailId,
         expectedRocks: item.expectedRocks,
       });
-      if (res.error) continue;
+      if (res.error) {
+        lastError = res.error;
+        continue;
+      }
+      if (res.is_rock === false) {
+        await removeOfflineRockScan(item.localId);
+        continue;
+      }
       if (res.rock_name) {
         await saveRockSpecimen({
           userId: uid,
@@ -197,7 +208,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         identified++;
       }
     }
-    return identified;
+    return { identified, lastError };
   }, []);
 
   const syncNow = useCallback(async () => {
@@ -208,7 +219,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         data: { user: u },
       } = await supabase.auth.getUser();
       const res = await syncAllPendingHikes();
-      const rocksSynced = u ? await syncOfflineRocks(u.id) : 0;
+      const rockRes = u
+        ? await syncOfflineRocks(u.id)
+        : { identified: 0, lastError: "" };
       const remainingRocks = (await listOfflineRockQueue()).length;
       setPendingHikes(res.remainingCount);
       setPendingRocks(remainingRocks);
@@ -219,13 +232,15 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           `Synced ${res.syncedCount} ${res.syncedCount === 1 ? "hike" : "hikes"} (${res.verifiedCount} verified)`,
         );
       }
-      if (rocksSynced > 0) {
+      if (rockRes.identified > 0) {
         parts.push(
-          `Identified ${rocksSynced} queued ${rocksSynced === 1 ? "rock" : "rocks"}`,
+          `Identified ${rockRes.identified} queued ${rockRes.identified === 1 ? "rock" : "rocks"}`,
         );
       }
       if (parts.length) {
         setLastSyncNote(parts.join(" · ") + ".");
+      } else if (rockRes.lastError) {
+        setLastSyncNote(`Rock scanner issue: ${rockRes.lastError}`);
       } else if (res.remainingCount + remainingRocks > 0) {
         setLastSyncNote("Offline items waiting for connection.");
       } else {
