@@ -78,6 +78,7 @@ export interface UserProfile {
   active_park_id: string;
   notif_prefs: NotifPrefs;
   audio_enabled: boolean;
+  public_highlights?: boolean;
   created_at: string;
 }
 
@@ -171,6 +172,17 @@ export interface CampfireEvent {
   user_going: boolean;
 }
 
+export interface EventComment {
+  id: string;
+  event_id: string;
+  user_id: string;
+  author_name: string;
+  author_handle: string | null;
+  author_avatar: string | null;
+  body: string;
+  created_at: string;
+}
+
 export interface TrailCondition {
   id: string;
   trail_id: string;
@@ -192,6 +204,8 @@ export interface ActivityItem {
   trail_id: string | null;
   hike_id: string | null;
   rock_id: string | null;
+  park_id?: string | null;
+  visibility?: "friends" | "public";
   summary: string;
   metadata: Record<string, unknown>;
   created_at: string;

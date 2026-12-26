@@ -48,7 +48,7 @@ export function Completion({
   back: () => void;
 }) {
   const { parkClaimPercent, livingBiome } = useTrailclaimStore();
-  const { syncNow, syncing } = useAuth();
+  const { profile, syncNow, syncing } = useAuth();
   const { trail: t } = e;
   const card = useRef<React.ComponentRef<typeof View>>(null);
   const [sharing, share] = useState(false);
@@ -92,7 +92,7 @@ export function Completion({
 
   const items: [string, string][] = [
     ["Distance", e.miles.toFixed(2) + " mi"],
-    ["Elevation", "+" + e.gain + " ft"],
+    ["Elevation", "+" + Math.round(e.gain).toLocaleString() + " ft"],
     ["Time", elapsed(e.seconds)],
   ];
   const rockLabel = e.rocks.length === 1 ? "ROCK" : "ROCKS";
@@ -111,11 +111,14 @@ export function Completion({
         stats:
           e.miles.toFixed(2) +
           " MI  |  +" +
-          e.gain +
+          Math.round(e.gain).toLocaleString() +
           " FT  |  " +
           elapsed(e.seconds),
         badge: badge + " · " + tag,
         parkSummary,
+        watermark: profile?.handle
+          ? `trailclaim.app/@${profile.handle}`
+          : "trailclaim.app",
       });
       set(Platform.OS === "web" ? "PNG downloaded." : "Share sheet opened.");
     } catch {
@@ -224,7 +227,7 @@ export function Completion({
                       color: cream,
                     }}
                   >
-                    +{e.gain} FT
+                    +{Math.round(e.gain).toLocaleString()} FT
                   </Text>
                   <Text style={[s.small, { color: "#b6c2b8", fontSize: 9 }]}>
                     ELEVATION GAIN
@@ -259,9 +262,16 @@ export function Completion({
               </Text>
             </View>
             <View style={[s.between, { paddingHorizontal: 14 }]}>
-              <Text style={{ fontFamily: mono, fontSize: 10, color: "#b6c2b8" }}>
-                {tag}
-              </Text>
+              <View>
+                <Text style={{ fontFamily: mono, fontSize: 9.5, color: "#b6c2b8" }}>
+                  {tag}
+                </Text>
+                <Text style={{ fontFamily: ui, fontSize: 10, color: gold }}>
+                  {profile?.handle
+                    ? `trailclaim.app/@${profile.handle}`
+                    : "trailclaim.app"}
+                </Text>
+              </View>
               <Brand small />
             </View>
           </View>

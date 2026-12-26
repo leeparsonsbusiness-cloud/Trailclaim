@@ -1,29 +1,39 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   View,
   Text,
   Image,
   Pressable,
   TextInput,
+  ScrollView,
   Platform,
 } from "react-native";
 import * as Location from "expo-location";
 import * as ImagePicker from "expo-image-picker";
 import Camera from "lucide-react-native/icons/camera";
+import Check from "lucide-react-native/icons/check";
+import Compass from "lucide-react-native/icons/compass";
 import ImageIcon from "lucide-react-native/icons/image";
+import Lock from "lucide-react-native/icons/lock";
+import Scan from "lucide-react-native/icons/scan-line";
+import Share2 from "lucide-react-native/icons/share-2";
 import Sparkles from "lucide-react-native/icons/sparkles";
 import Send from "lucide-react-native/icons/send";
 import Trash2 from "lucide-react-native/icons/trash-2";
 import WifiOff from "lucide-react-native/icons/wifi-off";
 
-import { Hub, Props, Segments, stamp } from "../components/Hub";
-import { s, Button, Mineral } from "../components/Field";
-import { pine, gold, cream, sienna } from "../theme/tokens";
+import { Hub, Props, stamp } from "../components/Hub";
+import { Brand } from "../components/Brand";
+import { s, Button, Mineral, shortParkName } from "../components/Field";
+import { exportCard } from "../components/exportCard";
+import { pine, gold, cream, sienna, serif, ui, mono } from "../theme/tokens";
 import { useTrailclaimStore } from "../data/Journal";
 import { useAuth } from "../services/supabase/AuthContext";
-import { regional } from "../data/minerals";
-
-const GUIDE_REGIONS = ["San Gabriel Alpine", "LA Foothills", "Cuyahoga Valley"] as const;
+import {
+  catalogForPark,
+  matchesFieldSpecimen,
+  parkGeologyCatalogs,
+} from "../data/minerals";
 import {
   deleteRockSpecimen,
   enqueueOfflineRockScan,
@@ -37,8 +47,7 @@ import {
 import type { OfflineRockQueueItem, RockSpecimen } from "../types/schema";
 import { playSfx } from "../services/audio/soundscape";
 
-export const lock =
-  "Real Rock Collection · Kept Forever · Strictly Separate from Castle Game Inventory";
+export const lock = "Your personal field collection — saved forever.";
 
 export function Sample({
   item,
@@ -56,7 +65,8 @@ export function Sample({
         {
           flex: 1,
           minWidth: 145,
-          borderColor: item.rarity === "Rare" ? gold : "#20351a18",
+          borderColor: item.rarity === "Rare" || item.rarity === "Super Rare" ? gold : "#20351a18",
+          borderWidth: item.rarity === "Rare" || item.rarity === "Super Rare" ? 1.5 : 1,
           gap: 6,
         },
       ]}
@@ -70,7 +80,12 @@ export function Sample({
         <Text
           style={[
             s.kicker,
-            { color: item.rarity === "Rare" ? sienna : pine },
+            {
+              color:
+                item.rarity === "Rare" || item.rarity === "Super Rare"
+                  ? sienna
+                  : pine,
+            },
           ]}
         >
           {(item.rarity || "Common").toUpperCase()}
@@ -92,9 +107,10 @@ export function Sample({
 
 export function RocksScreen(p: Props) {
   const { user, profile, syncNow, syncing, refreshQueue } = useAuth();
-  const { rocks, friendships, refreshAll } = useTrailclaimStore();
+  const { rocks, friendships, activePark, livingBiome, refreshAll } =
+    useTrailclaimStore();
   const [tab, setTab] = useState(0);
-  const [guideRegion, setGuideRegion] = useState(0);
+  const [guideParkId, setGuideParkId] = useState<string>(activePark.park_id);
 
   // Scanner & Field Card Reveal state
   const [busy, setBusy] = useState(false);
@@ -102,15 +118,34 @@ export function RocksScreen(p: Props) {
   const [gpsCoord, setGpsCoord] = useState<[number, number] | null>(null);
   const [reveal, setReveal] = useState<RockIdentifyResponse | null>(null);
   const [scanMsg, setScanMsg] = useState("");
+  const [scanHint, setScanHint] = useState<string | null>(null);
   const [offlineQueue, setOfflineQueue] = useState<OfflineRockQueueItem[]>([]);
 
-  // Rock Detail modal / drawer state
+  // Rock Detail & 4:5 Shareable Discovery Card state
   const [inspectRock, setInspectRock] = useState<RockSpecimen | null>(null);
   const [editNotes, setEditNotes] = useState("");
   const [shareOpen, setShareOpen] = useState(false);
   const [shareNote, setShareNote] = useState("");
+  const [sharingCardRock, setSharingCardRock] = useState<RockSpecimen | null>(
+    null,
+  );
+  const [cardStatus, setCardStatus] = useState("");
+  const rockCardRef = useRef<React.ComponentRef<typeof View>>(null);
 
   const acceptedFriends = friendships.filter((f) => f.status === "accepted");
+  const activeCatalog = useMemo(
+    () => catalogForPark(activePark.park_id),
+    [activePark.park_id],
+  );
+  const guideCatalog = useMemo(() => catalogForPark(guideParkId), [guideParkId]);
+
+  const activeDiscoveredCount = useMemo(
+    () =>
+      activeCatalog.specimens.filter((spec) =>
+        rocks.some((r) => matchesFieldSpecimen(r.rock_name, spec)),
+      ).length,
+    [activeCatalog, rocks],
+  );
 
   async function reloadQueue() {
     setOfflineQueue(await listOfflineRockQueue());
@@ -119,6 +154,10 @@ export function RocksScreen(p: Props) {
   useEffect(() => {
     void reloadQueue();
   }, [rocks.length]);
+
+  useEffect(() => {
+    setGuideParkId(activePark.park_id);
+  }, [activePark.park_id]);
 
   async function getGps(): Promise<[number, number] | null> {
     try {
@@ -168,6 +207,7 @@ export function RocksScreen(p: Props) {
             photoBase64: asset.base64,
             lat: coord ? coord[1] : null,
             lng: coord ? coord[0] : null,
+            expectedRocks: activeCatalog.specimens.map((x) => x.name),
           })
         : { error: "Could not read photo data." };
 
@@ -179,14 +219,12 @@ export function RocksScreen(p: Props) {
           lat: coord ? coord[1] : null,
           lng: coord ? coord[0] : null,
           trailId: null,
-          expectedRocks: [],
+          expectedRocks: activeCatalog.specimens.map((x) => x.name),
           capturedAt: Date.now(),
         });
         await Promise.all([reloadQueue(), refreshQueue()]);
         setScanMsg(
-          aiRes.error === "GEMINI_API_KEY_NOT_SET"
-            ? "Photo saved to your queue! Add GEMINI_API_KEY to Supabase Edge Function secrets and tap Retry Sync to auto-identify."
-            : "Offline — photo saved safely and will auto-identify once back in service.",
+          "Saved to your Offline Queue — it will identify automatically as soon as you're back in service.",
         );
         return;
       }
@@ -213,6 +251,8 @@ export function RocksScreen(p: Props) {
       const saved = await saveRockSpecimen({
         userId: user.id,
         trailId: null,
+        parkId: activePark.park_id,
+        publicHighlights: profile?.public_highlights ?? true,
         rockName: finalName,
         category: reveal.category,
         rarity: reveal.rarity ?? "Common",
@@ -229,8 +269,10 @@ export function RocksScreen(p: Props) {
         playSfx("claim");
         setReveal(null);
         setPhotoUri(null);
-        setScanMsg(`Saved ${finalName} to your Real Rock Collection!`);
+        setScanHint(null);
+        setScanMsg(`Added ${finalName} to your Trophy Case!`);
         await refreshAll();
+        setInspectRock(saved);
         setTab(1);
       }
     } finally {
@@ -238,7 +280,7 @@ export function RocksScreen(p: Props) {
     }
   }
 
-  async function handleShareRock(friendId: string, friendName: string) {
+  async function handleShareRockDm(friendId: string, friendName: string) {
     if (!inspectRock || !profile) return;
     setShareNote(`Sending to ${friendName}...`);
     const res = await sendDirectMessage({
@@ -266,11 +308,210 @@ export function RocksScreen(p: Props) {
     }
   }
 
+  async function handleExportRockCard(rock: RockSpecimen) {
+    if (!rockCardRef.current) return;
+    setCardStatus("");
+    try {
+      await exportCard(rockCardRef.current, {
+        image: rock.photo_path || livingBiome.image,
+        name: rock.rock_name,
+        park: rock.geology_unit || shortParkName(activePark.name),
+        stats: [
+          (rock.rarity || "Common").toUpperCase(),
+          rock.geology_age || rock.category || "FIELD FIND",
+          rock.confidence != null ? `${Math.round(rock.confidence)}% AI MATCH` : "",
+        ]
+          .filter(Boolean)
+          .join("  |  "),
+        badge: "ROCK DISCOVERY CARD",
+        parkSummary:
+          rock.fuzzed_zone ||
+          `LOGGED IN ${shortParkName(activePark.name).toUpperCase()}`,
+        watermark: profile?.handle
+          ? `trailclaim.app/@${profile.handle}`
+          : "trailclaim.app",
+        filename: `Trailclaim-${rock.rock_name.replace(/[^a-z0-9]+/gi, "-")}.png`,
+        isRockCard: true,
+      });
+      setCardStatus(
+        Platform.OS === "web" ? "4:5 PNG downloaded!" : "Share sheet opened!",
+      );
+    } catch {
+      setCardStatus("Screenshot your 4:5 card to share.");
+    }
+  }
+
+  // === 4:5 SHAREABLE ROCK DISCOVERY CARD PREVIEW ===
+  if (sharingCardRock) {
+    const r = sharingCardRock;
+    return (
+      <ScrollView
+        contentContainerStyle={{
+          flexGrow: 1,
+          justifyContent: "center",
+          padding: 18,
+          gap: 14,
+          backgroundColor: cream,
+        }}
+      >
+        <View
+          ref={rockCardRef}
+          collapsable={false}
+          style={{
+            aspectRatio: 4 / 5,
+            width: "100%",
+            backgroundColor: pine,
+            padding: 12,
+          }}
+        >
+          <View
+            style={{
+              flex: 1,
+              borderWidth: 1.5,
+              borderColor: gold,
+              justifyContent: "space-between",
+              paddingBottom: 14,
+            }}
+          >
+            <View style={[s.between, { paddingHorizontal: 14, paddingTop: 12 }]}>
+              <Text
+                style={{
+                  fontFamily: ui,
+                  color: gold,
+                  fontSize: 10.5,
+                  letterSpacing: 1.5,
+                }}
+              >
+                ROCK DISCOVERY CARD
+              </Text>
+              <Text
+                style={{
+                  fontFamily: mono,
+                  color: cream,
+                  fontSize: 10,
+                }}
+              >
+                {(r.rarity || "Common").toUpperCase()}
+              </Text>
+            </View>
+
+            <View
+              style={{
+                height: "48%",
+                width: "100%",
+                overflow: "hidden",
+                alignItems: "center",
+                justifyContent: "center",
+                backgroundColor: "#14281e",
+              }}
+            >
+              {r.photo_path ? (
+                <Image
+                  source={{ uri: r.photo_path }}
+                  resizeMode="cover"
+                  style={{ width: "100%", height: "100%" }}
+                />
+              ) : (
+                <Mineral name={r.rock_name} size={136} />
+              )}
+            </View>
+
+            <View style={{ paddingHorizontal: 16, gap: 9 }}>
+              <Text
+                numberOfLines={2}
+                style={{
+                  fontFamily: serif,
+                  fontSize: 22,
+                  lineHeight: 26,
+                  color: cream,
+                  textAlign: "center",
+                }}
+              >
+                {r.rock_name.toUpperCase()}
+              </Text>
+              <View style={{ height: 1, backgroundColor: gold }} />
+              <View style={s.between}>
+                <View style={{ alignItems: "center", flex: 1 }}>
+                  <Text style={{ fontFamily: mono, fontSize: 13, color: cream }}>
+                    {r.geology_age || r.category || "BEDROCK"}
+                  </Text>
+                  <Text style={[s.small, { color: "#b6c2b8", fontSize: 9 }]}>
+                    ERA / TYPE
+                  </Text>
+                </View>
+                <View style={{ alignItems: "center", flex: 1 }}>
+                  <Text style={{ fontFamily: mono, fontSize: 13, color: cream }}>
+                    {r.confidence != null ? `${Math.round(r.confidence)}%` : "FIELD"}
+                  </Text>
+                  <Text style={[s.small, { color: "#b6c2b8", fontSize: 9 }]}>
+                    AI MATCH
+                  </Text>
+                </View>
+                <View style={{ alignItems: "center", flex: 1 }}>
+                  <Text
+                    numberOfLines={1}
+                    style={{ fontFamily: mono, fontSize: 12, color: cream }}
+                  >
+                    {new Date(r.observed_at).toLocaleDateString("en-US", {
+                      month: "short",
+                      day: "numeric",
+                    })}
+                  </Text>
+                  <Text style={[s.small, { color: "#b6c2b8", fontSize: 9 }]}>
+                    DISCOVERED
+                  </Text>
+                </View>
+              </View>
+              <View style={{ height: 1, backgroundColor: gold }} />
+              <Text
+                numberOfLines={1}
+                style={{
+                  fontFamily: mono,
+                  fontSize: 10.5,
+                  color: "#e8e3d6",
+                  textAlign: "center",
+                }}
+              >
+                {(r.geology_unit || shortParkName(activePark.name)).toUpperCase()}
+              </Text>
+            </View>
+
+            <View style={[s.between, { paddingHorizontal: 14 }]}>
+              <Text style={{ fontFamily: ui, fontSize: 10, color: gold }}>
+                {profile?.handle
+                  ? `trailclaim.app/@${profile.handle}`
+                  : "trailclaim.app"}
+              </Text>
+              <Brand small />
+            </View>
+          </View>
+        </View>
+
+        <Button
+          name={Platform.OS === "web" ? "Download 4:5 PNG" : "Share Rock Card"}
+          icon={<Share2 size={17} color={pine} />}
+          color={gold}
+          on={() => void handleExportRockCard(r)}
+        />
+        {!!cardStatus && <Text style={[s.small, { textAlign: "center" }]}>{cardStatus}</Text>}
+        <Button
+          name="Back to Specimen"
+          color={cream}
+          style={{ borderWidth: 1, borderColor: "#1a33262e" }}
+          on={() => {
+            setSharingCardRock(null);
+            setCardStatus("");
+          }}
+        />
+      </ScrollView>
+    );
+  }
+
   return (
     <Hub
       {...p}
       kind="Rocks"
-      tabs={["Scanner", `Collection (${rocks.length})`, "Field Guide"]}
+      tabs={["Scanner", `Trophy Case (${rocks.length})`, "Field Guide"]}
       index={tab}
       change={(i) => {
         playSfx("tap");
@@ -278,33 +519,160 @@ export function RocksScreen(p: Props) {
         setTab(i);
       }}
     >
+      {/* TAB 0: FRAMED VIEWFINDER HERO AI SCANNER */}
       {tab === 0 && (
         <>
-          <Text style={s.kicker}>GEOLOGY-GROUNDED AI SCANNER</Text>
-          <Text style={s.title}>Identify Trail Rocks</Text>
-          <Text style={s.small}>
-            Snap a close-up photo in good light. We combine your photo with real
-            USGS Macrostrat bedrock data under your boots—or queue offline with
-            zero signal.
-          </Text>
+          <View
+            style={{
+              backgroundColor: pine,
+              borderRadius: 22,
+              padding: 18,
+              gap: 14,
+              borderWidth: 1.5,
+              borderColor: "#d4a02455",
+            }}
+          >
+            <View style={s.between}>
+              <View style={[s.row, { gap: 6 }]}>
+                <Scan size={16} color={gold} />
+                <Text style={[s.kicker, { color: gold }]}>
+                  LIVE GEOLOGY SCANNER
+                </Text>
+              </View>
+              <View
+                style={{
+                  backgroundColor: "#254534",
+                  borderRadius: 12,
+                  paddingHorizontal: 9,
+                  paddingVertical: 3,
+                }}
+              >
+                <Text style={{ fontFamily: mono, fontSize: 10, color: cream }}>
+                  {offlineQueue.length > 0
+                    ? `${offlineQueue.length} QUEUED`
+                    : "OFFLINE READY"}
+                </Text>
+              </View>
+            </View>
 
-          <View style={s.row}>
-            <Button
-              name={busy ? "Analyzing..." : "Camera Scan"}
-              icon={<Camera size={17} color={pine} />}
-              color={gold}
+            {/* Viewfinder Frame */}
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Camera Scan"
               disabled={busy}
-              style={{ flex: 1 }}
-              on={() => void scanPhoto("camera")}
-            />
-            <Button
-              name="Photo Library"
-              icon={<ImageIcon size={17} color={pine} />}
-              color={cream}
-              disabled={busy}
-              style={{ flex: 1, borderWidth: 1, borderColor: "#1a33262e" }}
-              on={() => void scanPhoto("library")}
-            />
+              onPress={() => void scanPhoto("camera")}
+              style={({ pressed }) => ({
+                borderRadius: 16,
+                borderWidth: 1.5,
+                borderStyle: "dashed",
+                borderColor: "#d4a02488",
+                backgroundColor: "#11241a",
+                paddingVertical: 22,
+                paddingHorizontal: 16,
+                alignItems: "center",
+                gap: 8,
+                opacity: pressed || busy ? 0.78 : 1,
+              })}
+            >
+              <View
+                style={{
+                  width: 56,
+                  height: 56,
+                  borderRadius: 28,
+                  backgroundColor: "#244232",
+                  borderWidth: 1.5,
+                  borderColor: gold,
+                  alignItems: "center",
+                  justifyContent: "center",
+                }}
+              >
+                <Camera size={26} color={gold} />
+              </View>
+              <Text
+                style={{
+                  fontFamily: serif,
+                  fontSize: 21,
+                  color: cream,
+                  textAlign: "center",
+                }}
+              >
+                {busy
+                  ? "Analyzing rock & bedrock..."
+                  : scanHint
+                    ? `Scan for ${scanHint}`
+                    : "Tap to Snap Any Rock"}
+              </Text>
+              <Text
+                style={{
+                  fontFamily: ui,
+                  fontSize: 12,
+                  color: "#c8d4ca",
+                  textAlign: "center",
+                  lineHeight: 17,
+                }}
+              >
+                Try a trail outcrop, creek pebble, or even a backyard stone right
+                now. Powered by real local geology.
+              </Text>
+            </Pressable>
+
+            <View style={s.row}>
+              <Button
+                name={busy ? "Analyzing..." : "Camera Scan"}
+                icon={<Camera size={17} color={pine} />}
+                color={gold}
+                disabled={busy}
+                style={{ flex: 1 }}
+                on={() => void scanPhoto("camera")}
+              />
+              <Button
+                name="Photo Library"
+                icon={<ImageIcon size={17} color={cream} />}
+                color="#264736"
+                disabled={busy}
+                style={{
+                  flex: 1,
+                  borderWidth: 1,
+                  borderColor: "#ffffff28",
+                }}
+                on={() => void scanPhoto("library")}
+              />
+            </View>
+          </View>
+
+          {/* 3-Step Visual Pipeline Strip */}
+          <View style={[s.box, { flexDirection: "row", gap: 8, paddingVertical: 12 }]}>
+            {[
+              { step: "1", title: "Snap Close", desc: "Fill frame in daylight" },
+              { step: "2", title: "Local Match", desc: shortParkName(activePark.name) },
+              { step: "3", title: "Offline Safe", desc: "Auto-scans on signal" },
+            ].map((item) => (
+              <View key={item.step} style={{ flex: 1, alignItems: "center", gap: 3 }}>
+                <View
+                  style={{
+                    width: 24,
+                    height: 24,
+                    borderRadius: 12,
+                    backgroundColor: "#efe7d6",
+                    alignItems: "center",
+                    justifyContent: "center",
+                  }}
+                >
+                  <Text style={{ fontFamily: mono, fontSize: 11, color: pine }}>
+                    {item.step}
+                  </Text>
+                </View>
+                <Text style={[s.label, { fontSize: 12, textAlign: "center" }]}>
+                  {item.title}
+                </Text>
+                <Text
+                  style={[s.small, { fontSize: 10.5, textAlign: "center" }]}
+                  numberOfLines={1}
+                >
+                  {item.desc}
+                </Text>
+              </View>
+            ))}
           </View>
 
           {!!scanMsg && (
@@ -362,7 +730,6 @@ export function RocksScreen(p: Props) {
                 <Text style={s.small}>{reveal.geology_note}</Text>
               )}
 
-              {/* Honest <80% confidence tie-breaker */}
               {(reveal.confidence ?? 100) < 80 && reveal.second_guess && (
                 <View
                   style={[
@@ -394,7 +761,7 @@ export function RocksScreen(p: Props) {
               )}
 
               <Button
-                name={busy ? "Saving..." : `Save ${reveal.rock_name} to Collection`}
+                name={busy ? "Saving..." : `Save ${reveal.rock_name} to Trophy Case`}
                 color={gold}
                 disabled={busy}
                 on={() => void confirmSaveRock()}
@@ -413,10 +780,14 @@ export function RocksScreen(p: Props) {
                   </Text>
                 </View>
                 <Pressable
+                  accessibilityRole="button"
                   disabled={syncing}
                   onPress={() =>
-                    void syncNow().then(() => Promise.all([reloadQueue(), refreshAll()]))
+                    void syncNow().then(() =>
+                      Promise.all([reloadQueue(), refreshAll()]),
+                    )
                   }
+                  style={{ minHeight: 36, justifyContent: "center", paddingHorizontal: 8 }}
                 >
                   <Text style={[s.small, { color: sienna }]}>
                     {syncing ? "Syncing..." : "Retry Sync"}
@@ -440,28 +811,103 @@ export function RocksScreen(p: Props) {
             </View>
           )}
 
-          <Text style={s.small}>
+          {/* Quick Preview of Local Rocks to Spot in Your Active Park */}
+          <View style={s.box}>
+            <View style={s.between}>
+              <Text style={s.label}>
+                Top Finds in {activeCatalog.label}
+              </Text>
+              <Pressable
+                accessibilityRole="button"
+                onPress={() => setTab(2)}
+                style={{ minHeight: 34, justifyContent: "center" }}
+              >
+                <Text style={[s.small, { color: sienna }]}>Full Guide →</Text>
+              </Pressable>
+            </View>
+            <ScrollView
+              horizontal
+              showsHorizontalScrollIndicator={false}
+              contentContainerStyle={{ gap: 10 }}
+            >
+              {activeCatalog.specimens.map((spec) => {
+                const found = rocks.some((r) =>
+                  matchesFieldSpecimen(r.rock_name, spec),
+                );
+                return (
+                  <Pressable
+                    key={spec.name}
+                    onPress={() => {
+                      playSfx("tap");
+                      setScanHint(spec.name);
+                    }}
+                    style={{
+                      width: 106,
+                      backgroundColor: found ? "#fff8e8" : "#f5f0e6",
+                      borderRadius: 14,
+                      padding: 10,
+                      alignItems: "center",
+                      gap: 5,
+                      borderWidth: 1,
+                      borderColor: found ? gold : "#1a332616",
+                    }}
+                  >
+                    <Mineral name={spec.name} size={46} />
+                    <Text
+                      style={[s.label, { fontSize: 11.5, textAlign: "center" }]}
+                      numberOfLines={1}
+                    >
+                      {spec.name}
+                    </Text>
+                    <Text
+                      style={[
+                        s.kicker,
+                        { fontSize: 8.5, color: found ? pine : sienna },
+                      ]}
+                    >
+                      {found ? "FOUND ✓" : spec.rarity.toUpperCase()}
+                    </Text>
+                  </Pressable>
+                );
+              })}
+            </ScrollView>
+          </View>
+
+          <Text style={[s.small, { fontSize: 11, textAlign: "center" }]}>
             Leave No Trace: Collect photos and geology memories—leave rocks
-            where you find them.
+            where you find them. Kept permanently separate from future Castle
+            gameplay.
           </Text>
-          <Text style={[s.small, { color: pine }]}>{lock}</Text>
         </>
       )}
 
+      {/* TAB 1: REGIONAL TROPHY CASE + SILHOUETTES + SPECIMEN DETAIL */}
       {tab === 1 &&
         (inspectRock ? (
-          /* ROCK DETAIL VIEW */
           <>
-            <Pressable onPress={() => setInspectRock(null)}>
+            <Pressable
+              accessibilityRole="button"
+              onPress={() => setInspectRock(null)}
+              style={{ minHeight: 38, justifyContent: "center" }}
+            >
               <Text style={[s.label, { color: sienna }]}>
-                ← Back to Collection
+                ← Back to Trophy Case
               </Text>
             </Pressable>
-            {inspectRock.photo_path && (
+            {inspectRock.photo_path ? (
               <Image
                 source={{ uri: inspectRock.photo_path }}
                 style={{ width: "100%", height: 220, borderRadius: 16 }}
               />
+            ) : (
+              <View
+                style={[
+                  s.box,
+                  { alignItems: "center", paddingVertical: 22 },
+                ]}
+              >
+                <Mineral name={inspectRock.rock_name} size={96} />
+              </View>
             )}
             <View style={s.between}>
               <Text style={s.title}>{inspectRock.rock_name}</Text>
@@ -483,6 +929,13 @@ export function RocksScreen(p: Props) {
               <Text style={s.small}>{inspectRock.geology_note}</Text>
             )}
 
+            <Button
+              name="Share 4:5 Rock Card"
+              icon={<Share2 size={17} color={pine} />}
+              color={gold}
+              on={() => setSharingCardRock(inspectRock)}
+            />
+
             <View style={s.box}>
               <Text style={s.label}>Field Notes</Text>
               <TextInput
@@ -495,7 +948,7 @@ export function RocksScreen(p: Props) {
               />
               <Button
                 name="Save Notes"
-                color={gold}
+                color={pine}
                 on={() => {
                   void updateRockNotes(inspectRock.id, editNotes).then(() =>
                     refreshAll(),
@@ -506,9 +959,14 @@ export function RocksScreen(p: Props) {
 
             <View style={s.row}>
               <Button
-                name="Send to Friend"
-                icon={<Send size={16} color={cream} />}
-                style={{ flex: 1 }}
+                name="Send in Campfire"
+                icon={<Send size={16} color={pine} />}
+                color={cream}
+                style={{
+                  flex: 1,
+                  borderWidth: 1,
+                  borderColor: "#1a33262e",
+                }}
                 on={() => setShareOpen((v) => !v)}
               />
               <Button
@@ -526,11 +984,19 @@ export function RocksScreen(p: Props) {
 
             {shareOpen && (
               <View style={s.box}>
-                <Text style={s.label}>Share Specimen Card in Chat</Text>
+                <Text style={s.label}>Send Specimen Card to a Friend</Text>
                 {!acceptedFriends.length ? (
-                  <Text style={s.small}>
-                    Add friends in Campfire first to share rock finds directly!
-                  </Text>
+                  <View style={{ gap: 8 }}>
+                    <Text style={s.small}>
+                      Connect with a hiking buddy in Campfire to send specimen
+                      cards directly in chat.
+                    </Text>
+                    <Button
+                      name="Open Campfire Friends"
+                      color={gold}
+                      on={() => p.navigate?.("Campfire")}
+                    />
+                  </View>
                 ) : (
                   acceptedFriends.map((f) => (
                     <Button
@@ -538,7 +1004,7 @@ export function RocksScreen(p: Props) {
                       name={`Send to ${f.other_profile.display_name}`}
                       color={gold}
                       on={() =>
-                        void handleShareRock(
+                        void handleShareRockDm(
                           f.other_profile.id,
                           f.other_profile.display_name,
                         )
@@ -553,22 +1019,136 @@ export function RocksScreen(p: Props) {
             )}
           </>
         ) : (
-          /* REAL ROCK TROPHY CASE */
           <>
-            <Text style={s.title}>Real Rock Collection</Text>
-            <Text style={s.small}>{lock}</Text>
+            <View style={s.between}>
+              <View>
+                <Text style={s.kicker}>
+                  {activeCatalog.label.toUpperCase()} ATLAS
+                </Text>
+                <Text style={s.title}>Trophy Case</Text>
+              </View>
+              <View
+                style={{
+                  backgroundColor: pine,
+                  borderRadius: 16,
+                  paddingHorizontal: 11,
+                  paddingVertical: 6,
+                }}
+              >
+                <Text style={{ fontFamily: mono, fontSize: 11.5, color: gold }}>
+                  {activeDiscoveredCount}/{activeCatalog.specimens.length} FOUND
+                </Text>
+              </View>
+            </View>
+
+            <Text style={s.small}>
+              Unlock every local specimen in {activeCatalog.label} by scanning
+              rocks on the trail.
+            </Text>
+
+            {/* Regional Locked Silhouette -> Unlocked Gold Card Grid */}
+            <View style={[s.row, { flexWrap: "wrap", alignItems: "stretch" }]}>
+              {activeCatalog.specimens.map((spec) => {
+                const matched = rocks.find((r) =>
+                  matchesFieldSpecimen(r.rock_name, spec),
+                );
+                return (
+                  <Pressable
+                    key={spec.name}
+                    accessibilityRole="button"
+                    onPress={() => {
+                      playSfx("tap");
+                      if (matched) {
+                        setInspectRock(matched);
+                        setEditNotes(matched.notes ?? "");
+                        setShareOpen(false);
+                      } else {
+                        setScanHint(spec.name);
+                        setTab(0);
+                      }
+                    }}
+                    style={[
+                      s.box,
+                      {
+                        flexBasis: "47%",
+                        flexGrow: 1,
+                        maxWidth: "48.6%",
+                        backgroundColor: matched ? "#fffdf6" : "#f2ede2",
+                        borderColor: matched ? gold : "#1a33261a",
+                        borderWidth: matched ? 2 : 1,
+                        gap: 6,
+                      },
+                    ]}
+                  >
+                    <View style={s.between}>
+                      <View style={{ opacity: matched ? 1 : 0.34 }}>
+                        <Mineral
+                          name={spec.name}
+                          size={46}
+                          photoUri={matched?.photo_path ?? undefined}
+                        />
+                      </View>
+                      {matched ? (
+                        <View
+                          style={{
+                            width: 24,
+                            height: 24,
+                            borderRadius: 12,
+                            backgroundColor: gold,
+                            alignItems: "center",
+                            justifyContent: "center",
+                          }}
+                        >
+                          <Check size={14} color={pine} strokeWidth={3} />
+                        </View>
+                      ) : (
+                        <Lock size={15} color="#7c877c" />
+                      )}
+                    </View>
+                    <Text
+                      style={[
+                        s.label,
+                        { color: matched ? pine : "#5a665a", fontSize: 13 },
+                      ]}
+                      numberOfLines={1}
+                    >
+                      {spec.name}
+                    </Text>
+                    <Text
+                      style={[s.small, { fontSize: 10.5 }]}
+                      numberOfLines={1}
+                    >
+                      {matched ? "Tap to inspect & share" : `Scan to unlock · ${spec.rarity}`}
+                    </Text>
+                  </Pressable>
+                );
+              })}
+            </View>
+
+            <View style={s.line} />
+            <Text style={s.sub}>Your Logged Finds ({rocks.length})</Text>
             {!rocks.length ? (
               <View style={s.box}>
-                <Text style={s.label}>Your Trophy Case is Empty</Text>
+                <Text style={s.label}>Start Your Collection Today</Text>
                 <Text style={s.small}>
-                  Use the Scanner tab or tap Scan Rock during any hike to start
-                  building your permanent geology collection.
+                  Scan any rock on your next walk—or test the scanner right now
+                  on a pebble outside—to earn your first 4:5 Rock Discovery Card.
                 </Text>
-                <Button
-                  name="Open Rock Scanner"
-                  color={gold}
-                  on={() => setTab(0)}
-                />
+                <View style={s.row}>
+                  <Button
+                    name="Open Scanner"
+                    icon={<Camera size={16} color={pine} />}
+                    color={gold}
+                    style={{ flex: 1 }}
+                    on={() => setTab(0)}
+                  />
+                  <Button
+                    name="Find a Trail"
+                    icon={<Compass size={16} color={cream} />}
+                    style={{ flex: 1 }}
+                    on={() => p.navigate?.("Trailhead")}
+                  />
+                </View>
               </View>
             ) : (
               <View style={[s.row, { flexWrap: "wrap", alignItems: "stretch" }]}>
@@ -589,35 +1169,144 @@ export function RocksScreen(p: Props) {
           </>
         ))}
 
+      {/* TAB 2: ALL 6 REAL PARKS FIELD GUIDE WITH COLLECTED BADGES & 1-TAP SCAN */}
       {tab === 2 && (
-        /* REGIONAL FIELD GUIDE (EDUCATIONAL REFERENCE — ZERO FAKE SIGHTINGS) */
         <>
+          <Text style={s.kicker}>6-PARK GEOLOGY ATLAS</Text>
           <Text style={s.title}>Regional Field Guide</Text>
           <Text style={s.small}>
-            Common rocks and minerals found across Trailclaim's pilot bedrock
-            formations.
+            Real rocks and minerals found across Trailclaim's California and
+            Ohio parks.
           </Text>
-          <Segments
-            labels={GUIDE_REGIONS}
-            selected={guideRegion}
-            on={setGuideRegion}
-          />
-          {regional(guideRegion).map((m) => (
-            <View key={m.name} style={[s.box, s.row]}>
-              <Mineral name={m.name} size={52} />
-              <View style={{ flex: 1, gap: 2 }}>
-                <View style={s.between}>
-                  <Text style={s.label}>{m.name}</Text>
-                  <Text style={[s.kicker, { color: pine }]}>
-                    {m.rarity.toUpperCase()}
+
+          <ScrollView
+            horizontal
+            showsHorizontalScrollIndicator={false}
+            contentContainerStyle={{ gap: 7, paddingVertical: 2 }}
+          >
+            {parkGeologyCatalogs.map((cat) => {
+              const on = cat.parkId === guideParkId;
+              return (
+                <Pressable
+                  key={cat.parkId}
+                  accessibilityRole="button"
+                  onPress={() => {
+                    playSfx("tap");
+                    setGuideParkId(cat.parkId);
+                  }}
+                  style={{
+                    backgroundColor: on ? pine : "#e8e3d6",
+                    borderRadius: 20,
+                    paddingHorizontal: 13,
+                    minHeight: 38,
+                    justifyContent: "center",
+                    borderWidth: 1,
+                    borderColor: on ? gold : "#1a33261a",
+                  }}
+                >
+                  <Text
+                    style={{
+                      fontFamily: ui,
+                      fontSize: 12,
+                      color: on ? cream : pine,
+                    }}
+                  >
+                    {cat.label}
                   </Text>
+                </Pressable>
+              );
+            })}
+          </ScrollView>
+
+          <Text style={[s.small, { color: pine }]}>
+            Formation: {guideCatalog.formation}
+          </Text>
+
+          {guideCatalog.specimens.map((m) => {
+            const matched = rocks.find((r) =>
+              matchesFieldSpecimen(r.rock_name, m),
+            );
+            return (
+              <View
+                key={m.name}
+                style={[
+                  s.box,
+                  {
+                    borderColor: matched ? gold : "#20351a15",
+                    borderWidth: matched ? 1.5 : 1,
+                    gap: 10,
+                  },
+                ]}
+              >
+                <View style={[s.row, { alignItems: "flex-start" }]}>
+                  <Mineral
+                    name={m.name}
+                    size={54}
+                    photoUri={matched?.photo_path ?? undefined}
+                  />
+                  <View style={{ flex: 1, gap: 3 }}>
+                    <View style={s.between}>
+                      <Text style={[s.label, { flex: 1 }]}>{m.name}</Text>
+                      <Text
+                        style={[
+                          s.kicker,
+                          {
+                            color: matched
+                              ? pine
+                              : m.rarity === "Rare" || m.rarity === "Super Rare"
+                                ? sienna
+                                : pine,
+                          },
+                        ]}
+                      >
+                        {matched ? "COLLECTED ✓" : m.rarity.toUpperCase()}
+                      </Text>
+                    </View>
+                    <Text style={s.small}>
+                      {m.habit} · Hardness {m.hardness} · {m.age}
+                    </Text>
+                    <Text style={[s.small, { fontSize: 11.5, color: pine }]}>
+                      Spot it: {m.where}
+                    </Text>
+                  </View>
                 </View>
-                <Text style={s.small}>
-                  {m.habit} · {m.where}
-                </Text>
+
+                <View style={s.between}>
+                  <Text style={[s.small, { fontSize: 11 }]}>
+                    Luster: {m.luster}
+                  </Text>
+                  <Pressable
+                    accessibilityRole="button"
+                    onPress={() => {
+                      playSfx("tap");
+                      if (matched) {
+                        setInspectRock(matched);
+                        setEditNotes(matched.notes ?? "");
+                        setTab(1);
+                      } else {
+                        setScanHint(m.name);
+                        setTab(0);
+                      }
+                    }}
+                    style={{
+                      backgroundColor: matched ? "#f0e7d4" : gold,
+                      borderRadius: 16,
+                      paddingHorizontal: 13,
+                      minHeight: 36,
+                      flexDirection: "row",
+                      alignItems: "center",
+                      gap: 5,
+                    }}
+                  >
+                    <Camera size={13} color={pine} />
+                    <Text style={[s.label, { fontSize: 12 }]}>
+                      {matched ? "View Find" : "Scan This"}
+                    </Text>
+                  </Pressable>
+                </View>
               </View>
-            </View>
-          ))}
+            );
+          })}
         </>
       )}
     </Hub>

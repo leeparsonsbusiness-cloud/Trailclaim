@@ -1,31 +1,48 @@
-import { useCallback, useEffect, useState } from "react";
-import { View, Text, Pressable, TextInput, Image } from "react-native";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import {
+  View,
+  Text,
+  Pressable,
+  TextInput,
+  Image,
+  ScrollView,
+  Share,
+  Platform,
+} from "react-native";
 import UserPlus from "lucide-react-native/icons/user-plus";
 import MessageCircle from "lucide-react-native/icons/message-circle";
 import Check from "lucide-react-native/icons/check";
+import Copy from "lucide-react-native/icons/copy";
 import X from "lucide-react-native/icons/x";
 import Heart from "lucide-react-native/icons/heart";
 import Calendar from "lucide-react-native/icons/calendar";
 import Send from "lucide-react-native/icons/send";
+import Share2 from "lucide-react-native/icons/share-2";
 import MapPin from "lucide-react-native/icons/map-pin";
 import Trash2 from "lucide-react-native/icons/trash-2";
+import Compass from "lucide-react-native/icons/compass";
+import Camera from "lucide-react-native/icons/camera";
 
-import { Hub, Avatar, Props, SearchBox, stamp } from "../components/Hub";
-import { s, Button, Mineral } from "../components/Field";
-import { pine, gold, cream, sienna } from "../theme/tokens";
+import { Hub, Avatar, Props, stamp } from "../components/Hub";
+import { s, Button, Mineral, shortParkName } from "../components/Field";
+import { pine, gold, cream, sienna, ui } from "../theme/tokens";
 import { useTrailclaimStore } from "../data/Journal";
 import { useAuth } from "../services/supabase/AuthContext";
 import { supabase } from "../services/supabase/client";
 import {
   createCampfireEvent,
   deleteCampfireEvent,
+  deleteEventComment,
   fetchActivityFeed,
   fetchCampfireEvents,
+  fetchEventComments,
   fetchRockCollection,
   fetchThreadMessages,
   fetchTrailConditions,
+  fetchTrailsInViewport,
   fetchUserHikes,
   markThreadRead,
+  postEventComment,
   removeFriend,
   respondFriendRequest,
   searchHikerProfiles,
@@ -38,18 +55,67 @@ import type {
   ActivityItem,
   CampfireEvent,
   DirectMessage,
+  EventComment,
   FriendshipRow,
   HikeRecord,
   RockSpecimen,
+  Trail,
   TrailCondition,
   UserProfile,
 } from "../types/schema";
 import { findBiome } from "../data/biomes";
 import { playSfx } from "../services/audio/soundscape";
 
+const webNoOutline =
+  Platform.OS === "web"
+    ? ({ outlineStyle: "none" } as Record<string, string>)
+    : {};
+
+function nextDayChoices() {
+  const out: { key: string; label: string; date: Date }[] = [];
+  const now = new Date();
+  const tom = new Date(now);
+  tom.setDate(now.getDate() + 1);
+  out.push({ key: "tom", label: "Tomorrow", date: tom });
+
+  const sat = new Date(now);
+  const diffSat = (6 - now.getDay() + 7) % 7 || 7;
+  sat.setDate(now.getDate() + diffSat);
+  out.push({
+    key: "sat",
+    label: `Sat ${sat.toLocaleDateString("en-US", { month: "short", day: "numeric" })}`,
+    date: sat,
+  });
+
+  const sun = new Date(sat);
+  sun.setDate(sat.getDate() + 1);
+  out.push({
+    key: "sun",
+    label: `Sun ${sun.toLocaleDateString("en-US", { month: "short", day: "numeric" })}`,
+    date: sun,
+  });
+
+  const nextSat = new Date(sat);
+  nextSat.setDate(sat.getDate() + 7);
+  out.push({
+    key: "nextsat",
+    label: `Next Sat ${nextSat.toLocaleDateString("en-US", { month: "short", day: "numeric" })}`,
+    date: nextSat,
+  });
+  return out;
+}
+
+const TIME_CHOICES = [
+  { key: "07:30", label: "7:30 AM", hour: 7, min: 30 },
+  { key: "08:30", label: "8:30 AM", hour: 8, min: 30 },
+  { key: "10:00", label: "10:00 AM", hour: 10, min: 0 },
+  { key: "16:00", label: "4:00 PM", hour: 16, min: 0 },
+] as const;
+
 export function CampfireHubScreen(p: Props) {
   const { user, profile } = useAuth();
   const {
+    activePark,
     friendships,
     signatureTrails,
     refreshSocialBadges,
@@ -59,10 +125,13 @@ export function CampfireHubScreen(p: Props) {
 
   const [tab, setTab] = useState(p.initialTab ?? 0);
 
-  // Friends, Search, Public Friend Profile, Live 1-on-1 Chat
+  // Friends, Search, Invite, Public Friend Profile, Live 1-on-1 Chat
   const [searchQ, setSearchQ] = useState("");
+  const [searchingHikers, setSearchingHikers] = useState(false);
+  const [searchDone, setSearchDone] = useState(false);
   const [searchResults, setSearchResults] = useState<UserProfile[]>([]);
   const [socialNotice, setSocialNotice] = useState("");
+  const [copiedHandle, setCopiedHandle] = useState(false);
   const [viewingFriend, setViewingFriend] = useState<UserProfile | null>(null);
   const [friendHikes, setFriendHikes] = useState<HikeRecord[]>([]);
   const [friendRocks, setFriendRocks] = useState<RockSpecimen[]>([]);
@@ -71,28 +140,42 @@ export function CampfireHubScreen(p: Props) {
   const [draft, setDraft] = useState("");
   const [sending, setSending] = useState(false);
 
-  // Events & Conditions
+  // Events, Regional Filter, Smart Host Picker & Live Comments
   const [events, setEvents] = useState<CampfireEvent[]>([]);
+  const [eventScope, setEventScope] = useState<"park" | "all" | "friends">("park");
   const [conditions, setConditions] = useState<TrailCondition[]>([]);
   const [creatingEvent, setCreatingEvent] = useState(false);
   const [evTitle, setEvTitle] = useState("");
-  const [evDateStr, setEvDateStr] = useState(() => {
-    const d = new Date(Date.now() + 2 * 86400000);
-    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")} 09:00`;
-  });
+  const [evDayKey, setEvDayKey] = useState("sat");
+  const [evTimeKey, setEvTimeKey] = useState<string>("08:30");
   const [evNote, setEvNote] = useState("");
-  const [evVisibility, setEvVisibility] = useState<"friends" | "public">("friends");
   const [evTrailId, setEvTrailId] = useState<string | null>(null);
+  const [evTrailQ, setEvTrailQ] = useState("");
+  const [evTrailChoices, setEvTrailChoices] = useState<Trail[]>([]);
+  const [evVisibility, setEvVisibility] = useState<"friends" | "public">("public");
   const [evErr, setEvErr] = useState("");
+  const [openCommentsEventId, setOpenCommentsEventId] = useState<string | null>(null);
+  const [commentsByEvent, setCommentsByEvent] = useState<Record<string, EventComment[]>>({});
+  const [commentDraft, setCommentDraft] = useState("");
+  const [commentBusy, setCommentBusy] = useState(false);
 
-  // Real Friend Activity Feed
+  // Feed: My Crew vs Park Pulse Community Highlights
+  const [feedScope, setFeedScope] = useState<"friends" | "park">("friends");
   const [feed, setFeed] = useState<ActivityItem[]>([]);
 
-  const accepted = friendships.filter((f) => f.direction === "accepted");
+  const dayChoices = useMemo(() => nextDayChoices(), []);
+  const accepted = useMemo(
+    () => friendships.filter((f) => f.status === "accepted"),
+    [friendships],
+  );
+  const acceptedIds = useMemo(
+    () => accepted.map((f) => f.other_profile.id),
+    [accepted],
+  );
   const incoming = friendships.filter((f) => f.direction === "incoming");
   const outgoing = friendships.filter((f) => f.direction === "outgoing");
 
-  // Auto-open chat if launched from an iOS Push Notification tap
+  // Open direct chat thread immediately if deep-linked from a push notification
   useEffect(() => {
     if (!p.initialFriendId) return;
     const match = accepted.find((f) => f.other_profile.id === p.initialFriendId);
@@ -100,39 +183,77 @@ export function CampfireHubScreen(p: Props) {
       setTab(0);
       setChatFriend(match.other_profile);
     }
-  }, [p.initialFriendId, accepted.length]);
+  }, [p.initialFriendId, accepted]);
 
   const loadTabData = useCallback(async () => {
     if (!user) return;
     if (tab === 1) {
-      const [ev, cond] = await Promise.all([
+      const [evs, conds] = await Promise.all([
         fetchCampfireEvents(user.id),
         fetchTrailConditions(),
       ]);
-      setEvents(ev);
-      setConditions(cond);
+      setEvents(evs);
+      setConditions(conds);
     } else if (tab === 2) {
-      setFeed(await fetchActivityFeed(user.id));
+      const rows = await fetchActivityFeed(user.id, {
+        scope: feedScope,
+        parkId: feedScope === "park" ? activePark.park_id : undefined,
+        friendIds: feedScope === "friends" ? acceptedIds : undefined,
+      });
+      setFeed(rows);
     }
-  }, [user, tab]);
+  }, [user, tab, feedScope, activePark.park_id, acceptedIds]);
 
   useEffect(() => {
     void loadTabData();
   }, [loadTabData]);
 
-  // Search hikers by @handle or display name
+  // Scoped live trail search inside Create Event form (defaults to user's active park!)
   useEffect(() => {
-    if (!user || !searchQ.trim()) {
+    if (!creatingEvent) return;
+    const q = evTrailQ.trim();
+    const timer = setTimeout(() => {
+      void fetchTrailsInViewport({
+        search: q,
+        parkId: q ? "" : activePark.park_id,
+        limit: 8,
+      }).then((rows) => {
+        if (rows.length) setEvTrailChoices(rows);
+        else {
+          setEvTrailChoices(
+            signatureTrails
+              .filter((t) => t.park_id === activePark.park_id)
+              .slice(0, 6),
+          );
+        }
+      });
+    }, q ? 200 : 20);
+    return () => clearTimeout(timer);
+  }, [creatingEvent, evTrailQ, activePark.park_id, signatureTrails]);
+
+  // Load real hiker search results with honest loading & empty state
+  useEffect(() => {
+    if (!user) return;
+    const q = searchQ.trim();
+    if (!q) {
       setSearchResults([]);
+      setSearchingHikers(false);
+      setSearchDone(false);
       return;
     }
-    const timer = setTimeout(() => {
-      void searchHikerProfiles(searchQ, user.id).then(setSearchResults);
+    setSearchingHikers(true);
+    setSearchDone(false);
+    const t = setTimeout(() => {
+      void searchHikerProfiles(q, user.id).then((rows) => {
+        setSearchResults(rows);
+        setSearchingHikers(false);
+        setSearchDone(true);
+      });
     }, 240);
-    return () => clearTimeout(timer);
+    return () => clearTimeout(t);
   }, [searchQ, user]);
 
-  // Load real friend public profile (ONLY curated trails + trophy case — NEVER private custom walks!)
+  // Load Friend Public Profile (curated trails + Trophy Case ONLY, never private custom walks)
   useEffect(() => {
     if (!viewingFriend) return;
     let alive = true;
@@ -149,52 +270,93 @@ export function CampfireHubScreen(p: Props) {
     };
   }, [viewingFriend]);
 
-  // Load & subscribe Realtime for active 1-on-1 DM thread
+  // Load + Realtime subscribe to 1-on-1 DM thread
   useEffect(() => {
     if (!user || !chatFriend || !supabase) return;
     let alive = true;
     void fetchThreadMessages(user.id, chatFriend.id).then((rows) => {
-      if (alive) setMessages(rows);
+      if (!alive) return;
+      setMessages(rows);
+      void markThreadRead(user.id, chatFriend.id).then(() =>
+        refreshSocialBadges(),
+      );
     });
-    void markThreadRead(user.id, chatFriend.id).then(() => refreshSocialBadges());
 
-    const ch = supabase
-      .channel(`dm-${[user.id, chatFriend.id].sort().join("-")}`)
+    const channel = supabase
+      .channel(`dm-${user.id}-${chatFriend.id}`)
       .on(
         "postgres_changes",
-        { event: "INSERT", schema: "public", table: "messages" },
+        {
+          event: "INSERT",
+          schema: "public",
+          table: "messages",
+          filter: `recipient_id=eq.${user.id}`,
+        },
         (payload) => {
           const msg = payload.new as DirectMessage;
-          const isOurs =
-            (msg.sender_id === user.id && msg.recipient_id === chatFriend.id) ||
-            (msg.sender_id === chatFriend.id && msg.recipient_id === user.id);
-          if (!isOurs) return;
+          if (msg.sender_id !== chatFriend.id) return;
+          playSfx("message");
           setMessages((prev) =>
             prev.some((m) => m.id === msg.id) ? prev : [...prev, msg],
           );
-          if (msg.sender_id === chatFriend.id) {
-            playSfx("message");
-            void markThreadRead(user.id, chatFriend.id).then(() =>
-              refreshSocialBadges(),
-            );
-          }
+          void markThreadRead(user.id, chatFriend.id).then(() =>
+            refreshSocialBadges(),
+          );
         },
       )
       .subscribe();
 
     return () => {
       alive = false;
-      void supabase?.removeChannel(ch);
+      void supabase?.removeChannel(channel);
     };
   }, [user, chatFriend, refreshSocialBadges]);
+
+  async function shareInvite(targetLabel?: string) {
+    const handleTag = profile?.handle ? `@${profile.handle}` : "me";
+    const msg = targetLabel
+      ? `Hey ${targetLabel}! Come hike with me on Trailclaim — add ${handleTag} in Campfire: https://trailclaim.vercel.app`
+      : `Come claim trails & hunt real rocks with me on Trailclaim — add ${handleTag} in Campfire: https://trailclaim.vercel.app`;
+    playSfx("tap");
+    try {
+      if (Platform.OS === "web") {
+        if (typeof navigator !== "undefined" && navigator.clipboard) {
+          await navigator.clipboard.writeText(msg);
+          setSocialNotice("Invite message copied to clipboard!");
+          return;
+        }
+      }
+      await Share.share({ message: msg, title: "Join me on Trailclaim" });
+    } catch {
+      setSocialNotice(`Share your handle ${handleTag} with friends!`);
+    }
+  }
+
+  async function copyMyHandle() {
+    if (!profile?.handle) return;
+    playSfx("tap");
+    const tag = `@${profile.handle}`;
+    try {
+      if (Platform.OS === "web" && typeof navigator !== "undefined" && navigator.clipboard) {
+        await navigator.clipboard.writeText(tag);
+      } else {
+        await Share.share({ message: `Add me on Trailclaim: ${tag}` });
+      }
+      setCopiedHandle(true);
+      setTimeout(() => setCopiedHandle(false), 1800);
+    } catch {
+      // ignore
+    }
+  }
 
   async function handleAddFriend(target: UserProfile) {
     if (!profile) return;
     setSocialNotice("");
     const res = await sendFriendRequest(profile, target.id);
-    if (res.error) setSocialNotice(res.error);
-    else {
-      playSfx("message");
+    if (res.error) {
+      setSocialNotice(res.error);
+    } else {
+      playSfx("tap");
       setSocialNotice(`Friend request sent to ${target.display_name}!`);
       setSearchQ("");
       setSearchResults([]);
@@ -236,17 +398,21 @@ export function CampfireHubScreen(p: Props) {
       return;
     }
     setEvErr("");
-    const parsed = new Date(evDateStr.replace(" ", "T"));
-    const iso = Number.isFinite(parsed.getTime())
-      ? parsed.toISOString()
-      : new Date(Date.now() + 86400000).toISOString();
-    const trail = signatureTrails.find((t) => t.id === evTrailId);
+    const dayObj = dayChoices.find((d) => d.key === evDayKey) ?? dayChoices[1];
+    const timeObj =
+      TIME_CHOICES.find((t) => t.key === evTimeKey) ?? TIME_CHOICES[1];
+    const dt = new Date(dayObj.date);
+    dt.setHours(timeObj.hour, timeObj.min, 0, 0);
+
+    const trail =
+      evTrailChoices.find((t) => t.id === evTrailId) ??
+      signatureTrails.find((t) => t.id === evTrailId);
     const res = await createCampfireEvent({
       hostId: user.id,
       title: evTitle,
       trailId: trail?.id ?? null,
-      parkId: trail?.park_id ?? null,
-      startsAtIso: iso,
+      parkId: trail?.park_id ?? activePark.park_id,
+      startsAtIso: dt.toISOString(),
       meetupNote: evNote,
       visibility: evVisibility,
     });
@@ -257,11 +423,71 @@ export function CampfireHubScreen(p: Props) {
       setEvTitle("");
       setEvNote("");
       setEvTrailId(null);
+      setEvTrailQ("");
       await loadTabData();
     }
   }
 
+  async function openEventComments(eventId: string) {
+    playSfx("tap");
+    if (openCommentsEventId === eventId) {
+      setOpenCommentsEventId(null);
+      return;
+    }
+    setOpenCommentsEventId(eventId);
+    setCommentDraft("");
+    const rows = await fetchEventComments(eventId);
+    setCommentsByEvent((prev) => ({ ...prev, [eventId]: rows }));
+  }
+
+  async function submitEventComment(ev: CampfireEvent) {
+    if (!profile || !commentDraft.trim() || commentBusy) return;
+    setCommentBusy(true);
+    const body = commentDraft.trim();
+    setCommentDraft("");
+    const res = await postEventComment({
+      myProfile: profile,
+      event: ev,
+      body,
+    });
+    setCommentBusy(false);
+    if (res.comment) {
+      playSfx("message");
+      setCommentsByEvent((prev) => ({
+        ...prev,
+        [ev.id]: [...(prev[ev.id] ?? []), res.comment!],
+      }));
+    }
+  }
+
+  async function shareEventInvite(ev: CampfireEvent) {
+    playSfx("tap");
+    const msg = `Join our Trailclaim hike: "${ev.title}" on ${stamp(ev.starts_at)}${ev.trail_name ? ` at ${ev.trail_name}` : ""} — RSVP on https://trailclaim.vercel.app`;
+    try {
+      if (Platform.OS === "web" && typeof navigator !== "undefined" && navigator.clipboard) {
+        await navigator.clipboard.writeText(msg);
+        return;
+      }
+      await Share.share({ message: msg, title: ev.title });
+    } catch {
+      // ignore
+    }
+  }
+
+  const filteredEvents = useMemo(() => {
+    if (eventScope === "friends") {
+      return events.filter((ev) => ev.visibility === "friends");
+    }
+    if (eventScope === "park") {
+      return events.filter(
+        (ev) => !ev.park_id || ev.park_id === activePark.park_id,
+      );
+    }
+    return events;
+  }, [events, eventScope, activePark.park_id]);
+
   const chatBadge = unreadCount + pendingFriendCount;
+  const parkShort = shortParkName(activePark.name);
 
   return (
     <Hub
@@ -280,21 +506,25 @@ export function CampfireHubScreen(p: Props) {
         setTab(i);
       }}
     >
-      {/* TAB 0: REAL FRIENDS, PUBLIC PROFILES & REAL-TIME 1-ON-1 CHAT */}
+      {/* TAB 0: FRIENDS, 1-TAP INVITE, PUBLIC PROFILES & REAL-TIME 1-ON-1 CHAT */}
       {tab === 0 &&
         (chatFriend ? (
-          /* LIVE REALTIME CHAT THREAD */
           <>
             <View style={s.between}>
-              <Pressable onPress={() => setChatFriend(null)}>
+              <Pressable
+                accessibilityRole="button"
+                onPress={() => setChatFriend(null)}
+                style={{ minHeight: 38, justifyContent: "center" }}
+              >
                 <Text style={[s.label, { color: sienna }]}>← Friends</Text>
               </Pressable>
               <Pressable
+                accessibilityRole="button"
                 onPress={() => {
                   setViewingFriend(chatFriend);
                   setChatFriend(null);
                 }}
-                style={[s.row, { gap: 7 }]}
+                style={[s.row, { gap: 7, minHeight: 38 }]}
               >
                 <Avatar
                   name={chatFriend.display_name}
@@ -307,8 +537,10 @@ export function CampfireHubScreen(p: Props) {
 
             <View style={{ gap: 9, minHeight: 240 }}>
               {!messages.length && (
-                <Text style={[s.small, { textAlign: "center", paddingVertical: 20 }]}>
-                  Say hi to {chatFriend.display_name}! They'll get a real push
+                <Text
+                  style={[s.small, { textAlign: "center", paddingVertical: 20 }]}
+                >
+                  Say hi to {chatFriend.display_name}! They'll get a live push
                   notification right on their iPhone.
                 </Text>
               )}
@@ -329,7 +561,6 @@ export function CampfireHubScreen(p: Props) {
                       borderColor: "#1a33261a",
                     }}
                   >
-                    {/* Rich shared Trail or Rock Card */}
                     {m.attachment_type === "trail" && m.attachment_id && (
                       <Pressable
                         onPress={() => p.openTrail(m.attachment_id!)}
@@ -427,7 +658,7 @@ export function CampfireHubScreen(p: Props) {
                 onChangeText={setDraft}
                 placeholder={`Message ${chatFriend.display_name}...`}
                 placeholderTextColor="#616d64"
-                style={[s.box, s.label, { flex: 1, paddingVertical: 11 }]}
+                style={[s.box, s.label, { flex: 1, paddingVertical: 11 }, webNoOutline]}
                 onSubmitEditing={() => void handleSendDm()}
               />
               <Pressable
@@ -450,9 +681,12 @@ export function CampfireHubScreen(p: Props) {
             </View>
           </>
         ) : viewingFriend ? (
-          /* PUBLIC FRIEND PROFILE VIEW */
           <>
-            <Pressable onPress={() => setViewingFriend(null)}>
+            <Pressable
+              accessibilityRole="button"
+              onPress={() => setViewingFriend(null)}
+              style={{ minHeight: 38, justifyContent: "center" }}
+            >
               <Text style={[s.label, { color: sienna }]}>← Back to Friends</Text>
             </Pressable>
             <View style={[s.box, s.row, { gap: 14 }]}>
@@ -464,7 +698,7 @@ export function CampfireHubScreen(p: Props) {
               <View style={{ flex: 1, gap: 2 }}>
                 <Text style={s.title}>{viewingFriend.display_name}</Text>
                 <Text style={s.small}>
-                  @{viewingFriend.handle ?? "hiker"} ·{" "}
+                  {viewingFriend.handle ? `@${viewingFriend.handle} · ` : ""}
                   {findBiome(viewingFriend.home_biome).name}
                 </Text>
               </View>
@@ -484,9 +718,11 @@ export function CampfireHubScreen(p: Props) {
               Claimed Trails ({friendHikes.filter((h) => h.gps_verified).length})
             </Text>
             {!friendHikes.length ? (
-              <Text style={s.small}>
-                No public curated trail hikes logged yet.
-              </Text>
+              <View style={s.box}>
+                <Text style={s.small}>
+                  No public curated trail hikes logged yet.
+                </Text>
+              </View>
             ) : (
               friendHikes.slice(0, 10).map((h) => (
                 <Pressable
@@ -497,8 +733,9 @@ export function CampfireHubScreen(p: Props) {
                   <View style={{ flex: 1 }}>
                     <Text style={s.label}>{h.trail_name}</Text>
                     <Text style={s.small}>
-                      {h.distance_mi.toFixed(1)} mi · +{h.elevation_gain_ft} ft
-                      · {h.gps_verified ? "GPS Verified ✓" : "Partial"}
+                      {h.distance_mi.toFixed(1)} mi · +
+                      {h.elevation_gain_ft.toLocaleString()} ft ·{" "}
+                      {h.gps_verified ? "GPS Verified ✓" : "Partial"}
                     </Text>
                   </View>
                   <Text style={[s.small, { color: sienna }]}>Preview →</Text>
@@ -510,7 +747,9 @@ export function CampfireHubScreen(p: Props) {
               Trophy Case Rocks ({friendRocks.length})
             </Text>
             {!friendRocks.length ? (
-              <Text style={s.small}>No rock specimens logged yet.</Text>
+              <View style={s.box}>
+                <Text style={s.small}>No rock specimens logged yet.</Text>
+              </View>
             ) : (
               friendRocks.slice(0, 8).map((r) => (
                 <View key={r.id} style={[s.box, s.row]}>
@@ -530,19 +769,76 @@ export function CampfireHubScreen(p: Props) {
             )}
           </>
         ) : (
-          /* FRIENDS LIST + ADD BY @HANDLE */
           <>
             <View style={s.between}>
               <Text style={s.title}>Friends & Chat</Text>
-              <Text style={s.small}>@{profile?.handle ?? "you"}</Text>
+              {profile?.handle && (
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel="Copy my handle"
+                  onPress={() => void copyMyHandle()}
+                  style={[
+                    s.row,
+                    {
+                      backgroundColor: "#efe9dc",
+                      borderRadius: 16,
+                      paddingHorizontal: 10,
+                      minHeight: 34,
+                      gap: 5,
+                    },
+                  ]}
+                >
+                  <Text style={[s.small, { color: pine, fontSize: 12 }]}>
+                    {copiedHandle ? "Copied ✓" : `@${profile.handle}`}
+                  </Text>
+                  <Copy size={12} color={pine} />
+                </Pressable>
+              )}
             </View>
-            <SearchBox
-              hint="Find hikers by @handle or name (e.g. deborah)..."
-              value={searchQ}
-              on={setSearchQ}
-            />
+
+            {/* Clean Search Box with Clear Button + Honest Feedback */}
+            <View style={[s.box, s.row, { paddingVertical: 8, paddingHorizontal: 12 }]}>
+              <TextInput
+                accessibilityLabel="Find hikers by handle or name"
+                value={searchQ}
+                onChangeText={setSearchQ}
+                placeholder="Find hikers by @handle or name..."
+                placeholderTextColor="#5d675d"
+                autoCapitalize="none"
+                style={[s.label, { flex: 1, minHeight: 34 }, webNoOutline]}
+              />
+              {searchQ.length > 0 && (
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel="Clear search"
+                  onPress={() => setSearchQ("")}
+                  style={{
+                    width: 30,
+                    height: 30,
+                    borderRadius: 15,
+                    backgroundColor: "#e8e3d6",
+                    alignItems: "center",
+                    justifyContent: "center",
+                  }}
+                >
+                  <X size={14} color={pine} />
+                </Pressable>
+              )}
+            </View>
+
             {!!socialNotice && (
-              <Text style={[s.small, { color: pine }]}>{socialNotice}</Text>
+              <View
+                style={[
+                  s.box,
+                  { backgroundColor: "#fff8e8", borderColor: gold, padding: 11 },
+                ]}
+              >
+                <Text style={[s.small, { color: pine }]}>{socialNotice}</Text>
+              </View>
+            )}
+
+            {searchingHikers && (
+              <Text style={s.small}>Searching hikers...</Text>
             )}
 
             {searchResults.length > 0 && (
@@ -562,7 +858,9 @@ export function CampfireHubScreen(p: Props) {
                         />
                         <View style={{ flex: 1 }}>
                           <Text style={s.label}>{u.display_name}</Text>
-                          <Text style={s.small}>@{u.handle ?? "hiker"}</Text>
+                          <Text style={s.small}>
+                            {u.handle ? `@${u.handle}` : "Trailclaim Hiker"}
+                          </Text>
                         </View>
                       </View>
                       <Button
@@ -570,12 +868,31 @@ export function CampfireHubScreen(p: Props) {
                         icon={already ? undefined : <UserPlus size={14} color={pine} />}
                         color={already ? "#e8e4d8" : gold}
                         disabled={already}
-                        style={{ minHeight: 36, paddingHorizontal: 14 }}
+                        style={{ minHeight: 38, paddingHorizontal: 14 }}
                         on={() => void handleAddFriend(u)}
                       />
                     </View>
                   );
                 })}
+              </View>
+            )}
+
+            {/* Honest Zero-Result Feedback + 1-Tap Invite Fallback! */}
+            {searchDone && !searchingHikers && searchResults.length === 0 && (
+              <View style={[s.box, { backgroundColor: "#fffaf0", borderColor: "#d4a02455" }]}>
+                <Text style={s.label}>
+                  No hiker found for "{searchQ.trim()}"
+                </Text>
+                <Text style={s.small}>
+                  They may not have a Trailclaim account yet—send them a 1-tap
+                  invite with your handle!
+                </Text>
+                <Button
+                  name={`Invite "${searchQ.trim()}" to Trailclaim`}
+                  icon={<Share2 size={16} color={pine} />}
+                  color={gold}
+                  on={() => void shareInvite(searchQ.trim())}
+                />
               </View>
             )}
 
@@ -596,27 +913,39 @@ export function CampfireHubScreen(p: Props) {
                           {req.other_profile.display_name}
                         </Text>
                         <Text style={s.small}>
-                          @{req.other_profile.handle ?? "hiker"}
+                          {req.other_profile.handle
+                            ? `@${req.other_profile.handle}`
+                            : "Hiker"}
                         </Text>
                       </View>
                     </View>
                     <View style={s.row}>
                       <Pressable
+                        accessibilityRole="button"
+                        accessibilityLabel="Accept request"
                         onPress={() => void handleRespond(req, true)}
                         style={{
                           backgroundColor: gold,
-                          padding: 9,
-                          borderRadius: 18,
+                          width: 40,
+                          height: 40,
+                          borderRadius: 20,
+                          alignItems: "center",
+                          justifyContent: "center",
                         }}
                       >
                         <Check size={16} color={pine} />
                       </Pressable>
                       <Pressable
+                        accessibilityRole="button"
+                        accessibilityLabel="Decline request"
                         onPress={() => void handleRespond(req, false)}
                         style={{
                           backgroundColor: "#efe5dc",
-                          padding: 9,
-                          borderRadius: 18,
+                          width: 40,
+                          height: 40,
+                          borderRadius: 20,
+                          alignItems: "center",
+                          justifyContent: "center",
                         }}
                       >
                         <X size={16} color={sienna} />
@@ -629,71 +958,97 @@ export function CampfireHubScreen(p: Props) {
 
             <Text style={s.sub}>Your Crew ({accepted.length})</Text>
             {!accepted.length ? (
-              <View style={s.box}>
-                <Text style={s.label}>No friends added yet</Text>
+              <View style={[s.box, { gap: 11 }]}>
+                <Text style={s.label}>Bring Your Hiking Crew to Campfire</Text>
                 <Text style={s.small}>
-                  Search for your mom's or friend's @handle above to connect,
-                  see each other's trails & rocks, and send live messages with
-                  push notifications.
+                  Search a friend's @handle above or share your invite link to
+                  swap trails, rock finds, and live messages with push
+                  notifications.
                 </Text>
+                <Button
+                  name="Invite a Friend"
+                  icon={<Share2 size={17} color={pine} />}
+                  color={gold}
+                  on={() => void shareInvite()}
+                />
               </View>
             ) : (
-              accepted.map((f) => (
-                <View key={f.id} style={[s.box, s.between]}>
-                  <Pressable
-                    onPress={() => {
-                      playSfx("tap");
-                      setViewingFriend(f.other_profile);
-                    }}
-                    style={[s.row, { flex: 1 }]}
-                  >
-                    <Avatar
-                      name={f.other_profile.display_name}
-                      uri={f.other_profile.avatar_url}
-                      size={42}
-                    />
-                    <View style={{ flex: 1 }}>
-                      <Text style={s.label}>
-                        {f.other_profile.display_name}
-                      </Text>
-                      <Text style={s.small}>
-                        @{f.other_profile.handle ?? "hiker"} · Tap for Profile
-                      </Text>
-                    </View>
-                  </Pressable>
-                  <View style={s.row}>
+              <>
+                {accepted.map((f) => (
+                  <View key={f.id} style={[s.box, s.between]}>
                     <Pressable
-                      accessibilityRole="button"
-                      accessibilityLabel={`Message ${f.other_profile.display_name}`}
                       onPress={() => {
                         playSfx("tap");
-                        setChatFriend(f.other_profile);
+                        setViewingFriend(f.other_profile);
                       }}
-                      style={{
-                        backgroundColor: gold,
-                        paddingVertical: 8,
-                        paddingHorizontal: 13,
-                        borderRadius: 18,
-                        flexDirection: "row",
-                        alignItems: "center",
-                        gap: 5,
-                      }}
+                      style={[s.row, { flex: 1 }]}
                     >
-                      <MessageCircle size={15} color={pine} />
-                      <Text style={[s.label, { fontSize: 12.5 }]}>Chat</Text>
+                      <Avatar
+                        name={f.other_profile.display_name}
+                        uri={f.other_profile.avatar_url}
+                        size={42}
+                      />
+                      <View style={{ flex: 1 }}>
+                        <Text style={s.label}>
+                          {f.other_profile.display_name}
+                        </Text>
+                        <Text style={s.small}>
+                          {f.other_profile.handle
+                            ? `@${f.other_profile.handle}`
+                            : "Hiker"}{" "}
+                          · Tap for Profile
+                        </Text>
+                      </View>
                     </Pressable>
-                    <Pressable
-                      accessibilityLabel="Remove friend"
-                      onPress={() =>
-                        void removeFriend(f.id).then(() => refreshSocialBadges())
-                      }
-                      style={{ padding: 7 }}
-                    >
-                      <Trash2 size={15} color="#7b867b" />
-                    </Pressable>
+                    <View style={s.row}>
+                      <Pressable
+                        accessibilityRole="button"
+                        accessibilityLabel={`Message ${f.other_profile.display_name}`}
+                        onPress={() => {
+                          playSfx("tap");
+                          setChatFriend(f.other_profile);
+                        }}
+                        style={{
+                          backgroundColor: gold,
+                          minHeight: 38,
+                          paddingHorizontal: 13,
+                          borderRadius: 19,
+                          flexDirection: "row",
+                          alignItems: "center",
+                          gap: 5,
+                        }}
+                      >
+                        <MessageCircle size={15} color={pine} />
+                        <Text style={[s.label, { fontSize: 12.5 }]}>Chat</Text>
+                      </Pressable>
+                      <Pressable
+                        accessibilityRole="button"
+                        accessibilityLabel="Remove friend"
+                        onPress={() =>
+                          void removeFriend(f.id).then(() =>
+                            refreshSocialBadges(),
+                          )
+                        }
+                        style={{
+                          width: 36,
+                          height: 36,
+                          alignItems: "center",
+                          justifyContent: "center",
+                        }}
+                      >
+                        <Trash2 size={15} color="#7b867b" />
+                      </Pressable>
+                    </View>
                   </View>
-                </View>
-              ))
+                ))}
+                <Button
+                  name="Invite Another Friend"
+                  icon={<Share2 size={16} color={pine} />}
+                  color={cream}
+                  style={{ borderWidth: 1, borderColor: "#1a33262e" }}
+                  on={() => void shareInvite()}
+                />
+              </>
             )}
 
             {outgoing.length > 0 && (
@@ -705,45 +1060,159 @@ export function CampfireHubScreen(p: Props) {
           </>
         ))}
 
-      {/* TAB 1: REAL EVENTS + RSVPS + RECENT CONDITIONS */}
+      {/* TAB 1: REGIONAL MEETUP BOARD + EASY HOST FORM + LIVE COMMENTS */}
       {tab === 1 && (
         <>
           <View style={s.between}>
             <Text style={s.title}>Meetups & Events</Text>
             <Button
-              name={creatingEvent ? "Cancel" : "+ Host"}
+              name={creatingEvent ? "Cancel" : "+ Host Hike"}
               color={creatingEvent ? cream : gold}
-              style={{ minHeight: 38, paddingHorizontal: 14 }}
+              style={{
+                minHeight: 40,
+                paddingHorizontal: 14,
+                borderWidth: creatingEvent ? 1 : 0,
+                borderColor: "#1a33262e",
+              }}
               on={() => setCreatingEvent((v) => !v)}
             />
           </View>
 
+          {!creatingEvent && (
+            <ScrollView
+              horizontal
+              showsHorizontalScrollIndicator={false}
+              contentContainerStyle={{ gap: 7 }}
+            >
+              {(
+                [
+                  ["park", `${parkShort} Local`],
+                  ["all", "All Regions"],
+                  ["friends", "Friends Only"],
+                ] as const
+              ).map(([key, label]) => {
+                const on = eventScope === key;
+                return (
+                  <Pressable
+                    key={key}
+                    accessibilityRole="button"
+                    onPress={() => {
+                      playSfx("tap");
+                      setEventScope(key);
+                    }}
+                    style={{
+                      backgroundColor: on ? pine : "#e8e3d6",
+                      borderRadius: 18,
+                      paddingHorizontal: 13,
+                      minHeight: 36,
+                      justifyContent: "center",
+                    }}
+                  >
+                    <Text
+                      style={{
+                        fontFamily: ui,
+                        fontSize: 12,
+                        color: on ? cream : pine,
+                      }}
+                    >
+                      {label}
+                    </Text>
+                  </Pressable>
+                );
+              })}
+            </ScrollView>
+          )}
+
           {creatingEvent && (
-            <View style={s.box}>
+            <View style={[s.box, { gap: 11 }]}>
               <Text style={s.sub}>Host a Trail Meetup</Text>
               <TextInput
                 value={evTitle}
                 onChangeText={setEvTitle}
-                placeholder="Event title (e.g. Saturday Ledges Rock Walk)"
+                placeholder={`e.g. Saturday Morning Walk in ${parkShort}`}
                 placeholderTextColor="#616d64"
-                style={[s.box, s.label, { padding: 11 }]}
+                style={[s.box, s.label, { padding: 12 }, webNoOutline]}
               />
-              <TextInput
-                value={evDateStr}
-                onChangeText={setEvDateStr}
-                placeholder="YYYY-MM-DD HH:MM"
-                placeholderTextColor="#616d64"
-                style={[s.box, s.label, { padding: 11 }]}
-              />
+
+              {/* Fast 2-Tap Day & Time Pickers (No raw ISO typing!) */}
+              <View style={{ gap: 6 }}>
+                <Text style={s.kicker}>WHEN</Text>
+                <ScrollView
+                  horizontal
+                  showsHorizontalScrollIndicator={false}
+                  contentContainerStyle={{ gap: 7 }}
+                >
+                  {dayChoices.map((d) => {
+                    const on = evDayKey === d.key;
+                    return (
+                      <Pressable
+                        key={d.key}
+                        onPress={() => {
+                          playSfx("tap");
+                          setEvDayKey(d.key);
+                        }}
+                        style={{
+                          backgroundColor: on ? pine : "#efeae0",
+                          borderRadius: 16,
+                          paddingHorizontal: 12,
+                          minHeight: 36,
+                          justifyContent: "center",
+                        }}
+                      >
+                        <Text
+                          style={{
+                            fontFamily: ui,
+                            fontSize: 11.5,
+                            color: on ? cream : pine,
+                          }}
+                        >
+                          {d.label}
+                        </Text>
+                      </Pressable>
+                    );
+                  })}
+                </ScrollView>
+                <ScrollView
+                  horizontal
+                  showsHorizontalScrollIndicator={false}
+                  contentContainerStyle={{ gap: 7 }}
+                >
+                  {TIME_CHOICES.map((t) => {
+                    const on = evTimeKey === t.key;
+                    return (
+                      <Pressable
+                        key={t.key}
+                        onPress={() => {
+                          playSfx("tap");
+                          setEvTimeKey(t.key);
+                        }}
+                        style={{
+                          backgroundColor: on ? gold : "#efeae0",
+                          borderRadius: 16,
+                          paddingHorizontal: 12,
+                          minHeight: 34,
+                          justifyContent: "center",
+                        }}
+                      >
+                        <Text style={{ fontFamily: ui, fontSize: 11.5, color: pine }}>
+                          {t.label}
+                        </Text>
+                      </Pressable>
+                    );
+                  })}
+                </ScrollView>
+              </View>
+
               <TextInput
                 value={evNote}
                 onChangeText={setEvNote}
-                placeholder="Meetup spot & notes (e.g. Ledges Shelter, bring water)"
+                placeholder="Meetup spot & gear (e.g. Main lot, 2L water)"
                 placeholderTextColor="#616d64"
-                style={[s.box, s.label, { padding: 11 }]}
+                style={[s.box, s.label, { padding: 12 }, webNoOutline]}
               />
+
               <View style={s.row}>
-                {(["friends", "public"] as const).map((vis) => (
+                {(["public", "friends"] as const).map((vis) => (
                   <Pressable
                     key={vis}
                     onPress={() => setEvVisibility(vis)}
@@ -752,6 +1221,8 @@ export function CampfireHubScreen(p: Props) {
                       {
                         backgroundColor:
                           evVisibility === vis ? pine : "#e8e3d6",
+                        minHeight: 36,
+                        justifyContent: "center",
                       },
                     ]}
                   >
@@ -761,32 +1232,54 @@ export function CampfireHubScreen(p: Props) {
                         { color: evVisibility === vis ? cream : pine },
                       ]}
                     >
-                      {vis === "friends" ? "Friends Only" : "Public Community"}
+                      {vis === "public" ? "Public Community" : "Friends Only"}
                     </Text>
                   </Pressable>
                 ))}
               </View>
-              <Text style={s.kicker}>ATTACH TRAIL (OPTIONAL)</Text>
-              <View style={[s.row, { flexWrap: "wrap" }]}>
-                {signatureTrails.slice(0, 6).map((t) => (
-                  <Pressable
-                    key={t.id}
-                    onPress={() =>
-                      setEvTrailId((cur) => (cur === t.id ? null : t.id))
-                    }
-                    style={[
-                      s.pill,
-                      {
-                        backgroundColor: evTrailId === t.id ? gold : "#efe9dc",
-                      },
-                    ]}
-                  >
-                    <Text style={[s.small, { color: pine, fontSize: 11 }]}>
-                      {t.name.split(" via ")[0]}
-                    </Text>
-                  </Pressable>
-                ))}
+
+              {/* Live Scoped Trail Picker (Active Park Default + Search All 675 Trails) */}
+              <View style={{ gap: 7 }}>
+                <Text style={s.kicker}>
+                  ATTACH A TRAIL IN {parkShort.toUpperCase()} (OR SEARCH ALL 675)
+                </Text>
+                <TextInput
+                  value={evTrailQ}
+                  onChangeText={setEvTrailQ}
+                  placeholder={`Search ${parkShort} or any trail...`}
+                  placeholderTextColor="#616d64"
+                  style={[s.box, s.label, { padding: 10, fontSize: 13 }, webNoOutline]}
+                />
+                <ScrollView
+                  horizontal
+                  showsHorizontalScrollIndicator={false}
+                  contentContainerStyle={{ gap: 7 }}
+                >
+                  {evTrailChoices.map((t) => {
+                    const on = evTrailId === t.id;
+                    return (
+                      <Pressable
+                        key={t.id}
+                        onPress={() =>
+                          setEvTrailId((cur) => (cur === t.id ? null : t.id))
+                        }
+                        style={{
+                          backgroundColor: on ? gold : "#efe9dc",
+                          borderRadius: 16,
+                          paddingHorizontal: 11,
+                          minHeight: 34,
+                          justifyContent: "center",
+                        }}
+                      >
+                        <Text style={[s.small, { color: pine, fontSize: 11.5 }]}>
+                          {t.name.split(" via ")[0]} ({t.distance_mi.toFixed(1)} mi)
+                        </Text>
+                      </Pressable>
+                    );
+                  })}
+                </ScrollView>
               </View>
+
               {!!evErr && (
                 <Text style={[s.small, { color: sienna }]}>{evErr}</Text>
               )}
@@ -798,71 +1291,249 @@ export function CampfireHubScreen(p: Props) {
             </View>
           )}
 
-          {!events.length ? (
-            <View style={s.box}>
-              <Text style={s.label}>No upcoming events yet</Text>
-              <Text style={s.small}>
-                Tap + Host above to schedule a real hike or rock walk with your
-                friends!
+          {!filteredEvents.length ? (
+            <View style={[s.box, { gap: 10 }]}>
+              <Text style={s.label}>
+                No upcoming meetups in{" "}
+                {eventScope === "park"
+                  ? parkShort
+                  : eventScope === "friends"
+                    ? "your crew"
+                    : "any park"}{" "}
+                yet
               </Text>
+              <Text style={s.small}>
+                Host a casual weekend trail hike or rock walk—friends and local
+                hikers can RSVP and chat right on the event card.
+              </Text>
+              <Button
+                name="+ Host First Meetup"
+                color={gold}
+                on={() => setCreatingEvent(true)}
+              />
             </View>
           ) : (
-            events.map((ev) => (
-              <View key={ev.id} style={s.box}>
-                <View style={s.between}>
-                  <Text style={s.kicker}>
-                    {ev.visibility === "friends" ? "FRIENDS EVENT" : "PUBLIC"} ·{" "}
-                    {stamp(ev.starts_at)}
+            filteredEvents.map((ev) => {
+              const commentsOpen = openCommentsEventId === ev.id;
+              const evComments = commentsByEvent[ev.id] ?? [];
+              return (
+                <View key={ev.id} style={[s.box, { gap: 9 }]}>
+                  <View style={s.between}>
+                    <Text style={s.kicker}>
+                      {ev.visibility === "friends" ? "FRIENDS" : "COMMUNITY"} ·{" "}
+                      {stamp(ev.starts_at)}
+                    </Text>
+                    <View style={[s.row, { gap: 6 }]}>
+                      <Pressable
+                        accessibilityRole="button"
+                        accessibilityLabel="Share event"
+                        onPress={() => void shareEventInvite(ev)}
+                        style={{
+                          width: 32,
+                          height: 32,
+                          borderRadius: 16,
+                          backgroundColor: "#efe9dc",
+                          alignItems: "center",
+                          justifyContent: "center",
+                        }}
+                      >
+                        <Share2 size={14} color={pine} />
+                      </Pressable>
+                      {ev.host_id === user?.id && (
+                        <Pressable
+                          accessibilityRole="button"
+                          accessibilityLabel="Delete event"
+                          onPress={() =>
+                            void deleteCampfireEvent(ev.id).then(() =>
+                              loadTabData(),
+                            )
+                          }
+                          style={{
+                            width: 32,
+                            height: 32,
+                            borderRadius: 16,
+                            backgroundColor: "#f3e3db",
+                            alignItems: "center",
+                            justifyContent: "center",
+                          }}
+                        >
+                          <Trash2 size={14} color={sienna} />
+                        </Pressable>
+                      )}
+                    </View>
+                  </View>
+
+                  <Text style={s.sub}>{ev.title}</Text>
+                  <Text style={s.small}>
+                    Hosted by {ev.host_name} · {ev.rsvp_count} going
+                    {ev.trail_name ? ` · ${ev.trail_name.split(" via ")[0]}` : ""}
                   </Text>
-                  {ev.host_id === user?.id && (
-                    <Pressable
-                      onPress={() =>
-                        void deleteCampfireEvent(ev.id).then(() => loadTabData())
-                      }
-                    >
-                      <Trash2 size={15} color={sienna} />
-                    </Pressable>
+                  {!!ev.meetup_note && (
+                    <Text style={s.small}>{ev.meetup_note}</Text>
                   )}
-                </View>
-                <Text style={s.sub}>{ev.title}</Text>
-                <Text style={s.small}>
-                  Hosted by {ev.host_name} · {ev.rsvp_count} going
-                </Text>
-                {!!ev.meetup_note && (
-                  <Text style={s.small}>{ev.meetup_note}</Text>
-                )}
-                <View style={s.row}>
-                  <Button
-                    name={ev.user_going ? "Going ✓" : "RSVP"}
-                    icon={<Calendar size={15} color={ev.user_going ? pine : cream} />}
-                    color={ev.user_going ? gold : pine}
-                    style={{ flex: 1 }}
-                    on={() => {
-                      if (!profile) return;
-                      playSfx("tap");
-                      void toggleEventRsvp(profile, ev).then(() => loadTabData());
-                    }}
-                  />
-                  {ev.trail_id && (
+
+                  <View style={s.row}>
                     <Button
-                      name="Trail"
-                      icon={<MapPin size={15} color={pine} />}
-                      color={cream}
-                      style={{ borderWidth: 1, borderColor: "#1a33262e" }}
-                      on={() => p.openTrail(ev.trail_id!)}
+                      name={ev.user_going ? "Going ✓" : "RSVP"}
+                      icon={
+                        <Calendar
+                          size={15}
+                          color={ev.user_going ? pine : cream}
+                        />
+                      }
+                      color={ev.user_going ? gold : pine}
+                      style={{ flex: 1 }}
+                      on={() => {
+                        if (!profile) return;
+                        playSfx("tap");
+                        void toggleEventRsvp(profile, ev).then(() =>
+                          loadTabData(),
+                        );
+                      }}
                     />
+                    <Button
+                      name={commentsOpen ? "Hide Chat" : "Discuss"}
+                      icon={<MessageCircle size={15} color={pine} />}
+                      color={cream}
+                      style={{
+                        borderWidth: 1,
+                        borderColor: "#1a33262e",
+                        paddingHorizontal: 14,
+                      }}
+                      on={() => void openEventComments(ev.id)}
+                    />
+                    {ev.trail_id && (
+                      <Button
+                        name="Trail"
+                        icon={<MapPin size={15} color={pine} />}
+                        color={cream}
+                        style={{
+                          borderWidth: 1,
+                          borderColor: "#1a33262e",
+                          paddingHorizontal: 12,
+                        }}
+                        on={() => p.openTrail(ev.trail_id!)}
+                      />
+                    )}
+                  </View>
+
+                  {/* Live Event Comments Thread */}
+                  {commentsOpen && (
+                    <View
+                      style={{
+                        marginTop: 4,
+                        paddingTop: 10,
+                        borderTopWidth: 1,
+                        borderColor: "#1a33261a",
+                        gap: 8,
+                      }}
+                    >
+                      <Text style={s.kicker}>
+                        MEETUP DISCUSSION ({evComments.length})
+                      </Text>
+                      {!evComments.length ? (
+                        <Text style={s.small}>
+                          Ask about parking, pace, or carpooling below.
+                        </Text>
+                      ) : (
+                        evComments.map((c) => (
+                          <View
+                            key={c.id}
+                            style={[
+                              s.between,
+                              {
+                                backgroundColor: "#f7f3ea",
+                                borderRadius: 12,
+                                padding: 9,
+                                alignItems: "flex-start",
+                              },
+                            ]}
+                          >
+                            <View style={{ flex: 1, gap: 2 }}>
+                              <Text style={[s.label, { fontSize: 12.5 }]}>
+                                {c.author_name}{" "}
+                                <Text style={[s.small, { fontSize: 10.5 }]}>
+                                  · {stamp(c.created_at)}
+                                </Text>
+                              </Text>
+                              <Text style={s.small}>{c.body}</Text>
+                            </View>
+                            {(c.user_id === user?.id || ev.host_id === user?.id) && (
+                              <Pressable
+                                accessibilityLabel="Delete comment"
+                                onPress={() =>
+                                  void deleteEventComment(c.id).then(() =>
+                                    setCommentsByEvent((prev) => ({
+                                      ...prev,
+                                      [ev.id]: (prev[ev.id] ?? []).filter(
+                                        (x) => x.id !== c.id,
+                                      ),
+                                    })),
+                                  )
+                                }
+                                style={{ padding: 4 }}
+                              >
+                                <Trash2 size={13} color="#7c877c" />
+                              </Pressable>
+                            )}
+                          </View>
+                        ))
+                      )}
+                      <View style={s.row}>
+                        <TextInput
+                          value={commentDraft}
+                          onChangeText={setCommentDraft}
+                          placeholder="Add a comment..."
+                          placeholderTextColor="#616d64"
+                          style={[
+                            s.box,
+                            s.label,
+                            { flex: 1, paddingVertical: 9, fontSize: 13 },
+                            webNoOutline,
+                          ]}
+                          onSubmitEditing={() => void submitEventComment(ev)}
+                        />
+                        <Pressable
+                          accessibilityRole="button"
+                          accessibilityLabel="Post comment"
+                          disabled={commentBusy || !commentDraft.trim()}
+                          onPress={() => void submitEventComment(ev)}
+                          style={{
+                            backgroundColor: gold,
+                            width: 40,
+                            height: 40,
+                            borderRadius: 20,
+                            alignItems: "center",
+                            justifyContent: "center",
+                            opacity:
+                              commentBusy || !commentDraft.trim() ? 0.5 : 1,
+                          }}
+                        >
+                          <Send size={15} color={pine} />
+                        </Pressable>
+                      </View>
+                    </View>
                   )}
                 </View>
-              </View>
-            ))
+              );
+            })
           )}
 
           <Text style={s.sub}>Recent Trail Conditions</Text>
           {!conditions.length ? (
-            <Text style={s.small}>
-              No recent condition reports. Post updates directly from any Trail
-              Preview.
-            </Text>
+            <View style={[s.box, { gap: 8 }]}>
+              <Text style={s.label}>All Clear — No Recent Hazards</Text>
+              <Text style={s.small}>
+                Spot mud, snow, or a fallen tree on your hike? Post a quick
+                update directly from any Trail Preview to help other hikers.
+              </Text>
+              <Button
+                name="Browse Trails"
+                color={cream}
+                style={{ borderWidth: 1, borderColor: "#1a33262e" }}
+                on={() => p.navigate?.("Trailhead")}
+              />
+            </View>
           ) : (
             conditions.slice(0, 8).map((c) => (
               <View key={c.id} style={s.box}>
@@ -879,20 +1550,81 @@ export function CampfireHubScreen(p: Props) {
         </>
       )}
 
-      {/* TAB 2: REAL FRIEND ACTIVITY FEED + 1-TAP CHEERS */}
+      {/* TAB 2: MY CREW vs PARK PULSE COMMUNITY HIGHLIGHTS + ZERO DEAD ENDS */}
       {tab === 2 && (
         <>
-          <Text style={s.title}>Friend Activity</Text>
+          <Text style={s.title}>Trail Pulse</Text>
+          <View style={s.row}>
+            {(
+              [
+                ["friends", "My Crew"],
+                ["park", `${parkShort} Pulse`],
+              ] as const
+            ).map(([key, label]) => {
+              const on = feedScope === key;
+              return (
+                <Pressable
+                  key={key}
+                  accessibilityRole="button"
+                  onPress={() => {
+                    playSfx("tap");
+                    setFeedScope(key);
+                  }}
+                  style={{
+                    flex: 1,
+                    backgroundColor: on ? pine : "#e8e3d6",
+                    borderRadius: 18,
+                    minHeight: 38,
+                    alignItems: "center",
+                    justifyContent: "center",
+                  }}
+                >
+                  <Text
+                    style={{
+                      fontFamily: ui,
+                      fontSize: 12.5,
+                      color: on ? cream : pine,
+                    }}
+                  >
+                    {label}
+                  </Text>
+                </Pressable>
+              );
+            })}
+          </View>
+
           <Text style={s.small}>
-            Real trail claims and rare rock finds from you and your friends.
+            {feedScope === "friends"
+              ? "Verified trail claims and rare rock finds from you and your friends."
+              : `Public trail claims and rare mineral finds shared by hikers across ${parkShort}.`}
           </Text>
+
           {!feed.length ? (
-            <View style={s.box}>
-              <Text style={s.label}>No milestones yet</Text>
-              <Text style={s.small}>
-                Claim a trail or identify an uncommon/rare rock to share your
-                first real milestone here.
+            <View style={[s.box, { gap: 11 }]}>
+              <Text style={s.label}>
+                {feedScope === "friends"
+                  ? "Be the First Milestone in Your Crew"
+                  : `Be the First Highlight in ${parkShort}`}
               </Text>
+              <Text style={s.small}>
+                Claim a trail or scan an uncommon rock to light up the feed with
+                your first real milestone.
+              </Text>
+              <View style={s.row}>
+                <Button
+                  name="Explore Trails"
+                  icon={<Compass size={16} color={pine} />}
+                  color={gold}
+                  style={{ flex: 1 }}
+                  on={() => p.navigate?.("Trailhead")}
+                />
+                <Button
+                  name="Scan Rock"
+                  icon={<Camera size={16} color={cream} />}
+                  style={{ flex: 1 }}
+                  on={() => p.navigate?.("Rocks")}
+                />
+              </View>
             </View>
           ) : (
             feed.map((item) => (
@@ -910,6 +1642,7 @@ export function CampfireHubScreen(p: Props) {
                     </View>
                   </View>
                   <Pressable
+                    accessibilityRole="button"
                     onPress={() => {
                       if (!profile) return;
                       playSfx("tap");
@@ -923,6 +1656,7 @@ export function CampfireHubScreen(p: Props) {
                       {
                         backgroundColor: item.user_cheered ? gold : "#efe9dc",
                         gap: 5,
+                        minHeight: 36,
                       },
                     ]}
                   >
@@ -938,7 +1672,11 @@ export function CampfireHubScreen(p: Props) {
                 </View>
                 <Text style={s.label}>{item.summary}</Text>
                 {item.trail_id && (
-                  <Pressable onPress={() => p.openTrail(item.trail_id!)}>
+                  <Pressable
+                    accessibilityRole="button"
+                    onPress={() => p.openTrail(item.trail_id!)}
+                    style={{ minHeight: 34, justifyContent: "center" }}
+                  >
                     <Text style={[s.small, { color: sienna }]}>
                       Preview Trail →
                     </Text>

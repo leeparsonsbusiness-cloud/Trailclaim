@@ -44,7 +44,7 @@ export const rockNames = [
   "Gneiss",
   "Granite",
   "Schist",
-  "Sharon conglomerate",
+  "Sharon Conglomerate",
   "Sandstone",
   "Shale",
   "Quartz",
@@ -239,10 +239,13 @@ export function project(track: Point[]): Point[] {
   ]);
 }
 export type CardInfo = {
-  image: number;
+  image: number | string;
   name: string;
   park: string;
   stats: string;
   badge: string;
   parkSummary?: string;
+  watermark?: string;
+  filename?: string;
+  isRockCard?: boolean;
 };

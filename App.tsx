@@ -148,6 +148,7 @@ function TrailclaimShell() {
         <Screen
           biome={livingBiome}
           back={back}
+          navigate={(next) => go(next as Route)}
           previewId={previewId}
           initialFriendId={notifFriendId}
           initialTab={notifTab}

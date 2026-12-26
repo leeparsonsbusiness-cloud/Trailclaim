@@ -5,6 +5,7 @@ import type {
   ActivityItem,
   CampfireEvent,
   DirectMessage,
+  EventComment,
   FriendshipRow,
   HikeRecord,
   LeaderboardEntry,
@@ -397,6 +398,8 @@ export async function identifyRockWithAi(input: {
 export async function saveRockSpecimen(input: {
   userId: string;
   trailId: string | null;
+  parkId?: string | null;
+  publicHighlights?: boolean;
   hikeId?: string | null;
   rockName: string;
   category?: string | null;
@@ -450,12 +453,14 @@ export async function saveRockSpecimen(input: {
 
   if (error || !data) return null;
 
-  // Post milestone to real Friend Activity Feed for Uncommon/Rare finds
-  if (input.rarity === "Rare" || input.rarity === "Uncommon") {
+  // Post milestone to Activity Feed (respecting user's opt-in Park Pulse visibility)
+  if (input.rarity === "Rare" || input.rarity === "Uncommon" || input.rarity === "Super Rare") {
     await supabase.from("activity_feed").insert({
       user_id: input.userId,
       kind: "rare_rock",
       trail_id: input.trailId,
+      park_id: input.parkId ?? null,
+      visibility: input.publicHighlights === false ? "friends" : "public",
       rock_id: data.id,
       summary: `Identified ${input.rockName} (${input.rarity})`,
       metadata: {
@@ -814,6 +819,86 @@ export async function deleteCampfireEvent(eventId: string): Promise<void> {
   await supabase.from("events").delete().eq("id", eventId);
 }
 
+export async function fetchEventComments(eventId: string): Promise<EventComment[]> {
+  if (!supabase) return [];
+  const { data: rows } = await supabase
+    .from("event_comments")
+    .select("*")
+    .eq("event_id", eventId)
+    .order("created_at", { ascending: true })
+    .limit(60);
+  if (!rows?.length) return [];
+
+  const userIds = [...new Set(rows.map((r) => r.user_id))];
+  const { data: profs } = await supabase
+    .from("profiles")
+    .select("id, display_name, handle, avatar_url")
+    .in("id", userIds);
+  const map = new Map((profs ?? []).map((p) => [p.id, p]));
+
+  return rows.map((r) => {
+    const p = map.get(r.user_id);
+    return {
+      id: r.id,
+      event_id: r.event_id,
+      user_id: r.user_id,
+      author_name: p?.display_name ?? "Hiker",
+      author_handle: p?.handle ?? null,
+      author_avatar: p?.avatar_url ?? null,
+      body: r.body,
+      created_at: r.created_at,
+    };
+  });
+}
+
+export async function postEventComment(input: {
+  myProfile: UserProfile;
+  event: CampfireEvent;
+  body: string;
+}): Promise<{ comment?: EventComment; error?: string }> {
+  if (!supabase) return { error: "Offline" };
+  const clean = input.body.trim();
+  if (!clean) return { error: "Write a comment first." };
+  const { data, error } = await supabase
+    .from("event_comments")
+    .insert({
+      event_id: input.event.id,
+      user_id: input.myProfile.id,
+      body: clean,
+    })
+    .select("*")
+    .single();
+  if (error || !data) return { error: error?.message ?? "Could not post comment." };
+
+  if (input.event.host_id !== input.myProfile.id) {
+    void dispatchPush({
+      recipient_user_id: input.event.host_id,
+      kind: "event_rsvp",
+      title: `New comment on ${input.event.title}`,
+      body: `${input.myProfile.display_name}: ${clean}`,
+      data: { route: "Campfire", tab: 1 },
+    });
+  }
+
+  return {
+    comment: {
+      id: data.id,
+      event_id: data.event_id,
+      user_id: data.user_id,
+      author_name: input.myProfile.display_name,
+      author_handle: input.myProfile.handle,
+      author_avatar: input.myProfile.avatar_url,
+      body: data.body,
+      created_at: data.created_at,
+    },
+  };
+}
+
+export async function deleteEventComment(commentId: string): Promise<void> {
+  if (!supabase) return;
+  await supabase.from("event_comments").delete().eq("id", commentId);
+}
+
 export async function fetchTrailConditions(trailId?: string): Promise<TrailCondition[]> {
   if (!supabase) return [];
   const since = new Date(Date.now() - 14 * 86400000).toISOString();
@@ -859,13 +944,26 @@ export async function postTrailCondition(input: {
   return error ? { error: error.message } : {};
 }
 
-export async function fetchActivityFeed(myUserId: string): Promise<ActivityItem[]> {
+export async function fetchActivityFeed(
+  myUserId: string,
+  options?: { scope?: "friends" | "park"; parkId?: string; friendIds?: string[] },
+): Promise<ActivityItem[]> {
   if (!supabase) return [];
-  const { data: rows } = await supabase
+  let q = supabase
     .from("activity_feed")
     .select("*")
     .order("created_at", { ascending: false })
     .limit(40);
+
+  if (options?.scope === "park") {
+    q = q.eq("visibility", "public");
+    if (options.parkId) q = q.eq("park_id", options.parkId);
+  } else if (options?.scope === "friends" && options.friendIds) {
+    const allowed = [myUserId, ...options.friendIds];
+    q = q.in("user_id", allowed);
+  }
+
+  const { data: rows } = await q;
   if (!rows?.length) return [];
 
   const userIds = [...new Set(rows.map((r) => r.user_id))];
@@ -889,6 +987,8 @@ export async function fetchActivityFeed(myUserId: string): Promise<ActivityItem[
       trail_id: r.trail_id,
       hike_id: r.hike_id,
       rock_id: r.rock_id,
+      park_id: r.park_id ?? null,
+      visibility: r.visibility ?? "friends",
       summary: r.summary,
       metadata: (r.metadata as Record<string, unknown>) ?? {},
       created_at: r.created_at,

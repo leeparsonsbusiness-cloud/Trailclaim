@@ -22,6 +22,7 @@ export type Props = {
   biome: Biome;
   back: () => void;
   openTrail: (id: string) => void;
+  navigate?: (route: string) => void;
   previewId?: string;
   initialFriendId?: string;
   initialTab?: number;
@@ -251,7 +252,14 @@ export function Hub({
             </View>
           )}
         </View>
-        <View style={[s.sheet, { marginTop: tabs ? 0 : -16 }]}>{children}</View>
+        <View
+          style={[
+            s.sheet,
+            { marginTop: tabs ? -2 : -18, zIndex: 2 },
+          ]}
+        >
+          {children}
+        </View>
       </ScrollView>
     </KeyboardAvoidingView>
   );

@@ -12,11 +12,15 @@ import Crown from "lucide-react-native/icons/crown";
 import Volume2 from "lucide-react-native/icons/volume-2";
 import VolumeX from "lucide-react-native/icons/volume-x";
 import Trash2 from "lucide-react-native/icons/trash-2";
+import Check from "lucide-react-native/icons/check";
+import ChevronRight from "lucide-react-native/icons/chevron-right";
+import X from "lucide-react-native/icons/x";
+import AsyncStorage from "@react-native-async-storage/async-storage";
 
 import { RocksScreen, Sample, lock } from "./Rocks";
 import { CampfireHubScreen } from "./Campfire";
 import { Hub, Meter, Avatar, Props, Seal, HeaderImage, stamp } from "../components/Hub";
-import { s, Stats, Back, Button } from "../components/Field";
+import { s, Stats, Back, Button, formatDifficulty } from "../components/Field";
 import { Topo, type TerritoryTrackItem } from "../components/Topo";
 import { TrailheadKioskScreen } from "./Trailhead";
 import { useTrailclaimStore } from "../data/Journal";
@@ -135,6 +139,8 @@ function ProfileScreen(p: Props) {
   const {
     hikes,
     rocks,
+    savedTrailIds,
+    friendships,
     activePark,
     parkClaimPercent,
     claimedTrailIds,
@@ -143,6 +149,15 @@ function ProfileScreen(p: Props) {
   } = useTrailclaimStore();
 
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [checklistDismissed, setChecklistDismissed] = useState(false);
+
+  useEffect(() => {
+    void AsyncStorage.getItem("trailclaim:starter_dismissed:v1")
+      .then((v) => {
+        if (v === "1") setChecklistDismissed(true);
+      })
+      .catch(() => {});
+  }, []);
   const [editName, setEditName] = useState(profile?.display_name ?? "");
   const [editHandle, setEditHandle] = useState(profile?.handle ?? "");
   const [savingProf, setSavingProf] = useState(false);
@@ -311,6 +326,34 @@ function ProfileScreen(p: Props) {
             );
           })}
 
+          {/* Park Pulse Community Highlights Opt-In Toggle */}
+          <Pressable
+            accessibilityRole="switch"
+            onPress={() =>
+              void updateProfile({
+                public_highlights: profile?.public_highlights === false,
+              })
+            }
+            style={[s.between, { minHeight: 36 }]}
+          >
+            <View style={{ flex: 1, paddingRight: 8 }}>
+              <Text style={s.label}>Park Pulse Public Highlights</Text>
+              <Text style={[s.small, { fontSize: 11 }]}>
+                Share curated claims & rare rocks in your park's public feed
+              </Text>
+            </View>
+            <Text
+              style={[
+                s.kicker,
+                {
+                  color: profile?.public_highlights === false ? sienna : pine,
+                },
+              ]}
+            >
+              {profile?.public_highlights === false ? "PRIVATE" : "ON"}
+            </Text>
+          </Pressable>
+
           <View style={s.line} />
           <View style={s.row}>
             <Button
@@ -366,6 +409,120 @@ function ProfileScreen(p: Props) {
       <Text style={s.small}>
         {activePark.name} · Living Biome: {livingBiome.name}
       </Text>
+
+      {/* Dismissible First-Week Starter Checklist (1a) */}
+      {(() => {
+        const step1 = savedTrailIds.length > 0 || hikes.length > 0;
+        const step2 = rocks.length > 0;
+        const step3 = friendships.length > 0;
+        const doneCount = [step1, step2, step3].filter(Boolean).length;
+        if (checklistDismissed || doneCount === 3) return null;
+        return (
+          <View
+            style={[
+              s.box,
+              {
+                borderColor: gold,
+                borderWidth: 1.5,
+                backgroundColor: "#fffdf6",
+                gap: 9,
+              },
+            ]}
+          >
+            <View style={s.between}>
+              <View>
+                <Text style={s.kicker}>FIRST-WEEK TRAIL CHECKLIST</Text>
+                <Text style={s.label}>
+                  {doneCount} of 3 complete — unlock your territory
+                </Text>
+              </View>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Dismiss checklist"
+                onPress={() => {
+                  setChecklistDismissed(true);
+                  void AsyncStorage.setItem("trailclaim:starter_dismissed:v1", "1");
+                }}
+                style={{
+                  width: 32,
+                  height: 32,
+                  alignItems: "center",
+                  justifyContent: "center",
+                }}
+              >
+                <X size={16} color="#6d786d" />
+              </Pressable>
+            </View>
+            {[
+              {
+                done: step1,
+                label: "Bookmark or preview a weekend trail",
+                cta: "Trails",
+                target: "Trailhead",
+              },
+              {
+                done: step2,
+                label: "Test AI Rock Scanner on any stone",
+                cta: "Scan",
+                target: "Rocks",
+              },
+              {
+                done: step3,
+                label: "Add or invite 1 hiking buddy",
+                cta: "Campfire",
+                target: "Campfire",
+              },
+            ].map((row) => (
+              <Pressable
+                key={row.label}
+                accessibilityRole="button"
+                onPress={() => {
+                  playSfx("tap");
+                  p.navigate?.(row.target);
+                }}
+                style={[
+                  s.between,
+                  {
+                    paddingVertical: 6,
+                    borderTopWidth: 1,
+                    borderColor: "#1a332612",
+                  },
+                ]}
+              >
+                <View style={[s.row, { flex: 1 }]}>
+                  <View
+                    style={{
+                      width: 22,
+                      height: 22,
+                      borderRadius: 11,
+                      backgroundColor: row.done ? gold : "#ece6d8",
+                      alignItems: "center",
+                      justifyContent: "center",
+                    }}
+                  >
+                    {row.done && <Check size={13} color={pine} strokeWidth={3} />}
+                  </View>
+                  <Text
+                    style={[
+                      s.small,
+                      {
+                        color: row.done ? "#7d887d" : pine,
+                        textDecorationLine: row.done ? "line-through" : "none",
+                        flex: 1,
+                      },
+                    ]}
+                  >
+                    {row.label}
+                  </Text>
+                </View>
+                {!row.done && (
+                  <Text style={[s.small, { color: sienna }]}>{row.cta} →</Text>
+                )}
+              </Pressable>
+            ))}
+          </View>
+        );
+      })()}
 
       <Stats
         items={[
@@ -540,7 +697,7 @@ function TrailsScreen(p: Props) {
       </Text>
       <Meter value={pct} />
 
-      {/* REAL FRIENDS 90-DAY RANGE CROWN LEADERBOARD */}
+      {/* REAL FRIENDS 90-DAY CROWN LEADERBOARD */}
       <View style={s.box}>
         <View style={s.between}>
           <View style={[s.row, { gap: 6 }]}>
@@ -549,10 +706,17 @@ function TrailsScreen(p: Props) {
           </View>
           <Text style={s.small}>Live GPS Claims</Text>
         </View>
-        {!leaders.length ? (
-          <Text style={s.small}>
-            Add friends in Campfire to compete on the 90-Day Range Crown!
-          </Text>
+        {leaders.length <= 1 ? (
+          <View style={{ gap: 9 }}>
+            <Text style={s.small}>
+              Add friends in Campfire to compete on the 90-Day Friends Crown!
+            </Text>
+            <Button
+              name="Add Friends in Campfire"
+              color={gold}
+              on={() => p.navigate?.("Campfire")}
+            />
+          </View>
         ) : (
           leaders.map((row, idx) => (
             <View
@@ -586,35 +750,65 @@ function TrailsScreen(p: Props) {
         )}
       </View>
 
-      {parkSigs.map((t) => {
-        const claimed = isClaimed(t.id);
-        return (
-          <View key={t.id} style={s.box}>
-            <View style={s.between}>
-              <Text style={[s.sub, { flex: 1 }]}>
-                {t.name.split(" via ")[0]}
-              </Text>
-              {claimed ? (
-                <Seal text="Claimed ✓" />
-              ) : (
-                <Text style={s.kicker}>UNCLAIMED</Text>
-              )}
-            </View>
-            <Text style={s.small}>
-              {t.distance_mi.toFixed(1)} mi · ↑{" "}
-              {t.elevation_gain_ft.toLocaleString()} ft · {t.difficulty}
-            </Text>
-            <Button
-              name="Preview Trail"
-              color={claimed ? cream : gold}
-              style={
-                claimed ? { borderWidth: 1, borderColor: "#1a33262e" } : undefined
-              }
-              on={() => p.openTrail(t.id)}
-            />
-          </View>
-        );
-      })}
+      {/* COMPACT SCANNABLE SIGNATURE-10 TRAIL ROWS */}
+      <View style={[s.box, { paddingVertical: 6, gap: 0 }]}>
+        {parkSigs.map((t, idx) => {
+          const claimed = isClaimed(t.id);
+          return (
+            <Pressable
+              key={t.id}
+              accessibilityRole="button"
+              accessibilityLabel={`Preview ${t.name}`}
+              onPress={() => {
+                playSfx("tap");
+                p.openTrail(t.id);
+              }}
+              style={({ pressed }) => [
+                s.between,
+                {
+                  paddingVertical: 12,
+                  borderTopWidth: idx > 0 ? 1 : 0,
+                  borderColor: "#1a332614",
+                  opacity: pressed ? 0.65 : 1,
+                },
+              ]}
+            >
+              <View style={{ flex: 1, gap: 3, paddingRight: 10 }}>
+                <View style={[s.row, { gap: 7 }]}>
+                  <Text
+                    style={[s.label, { fontSize: 15, flexShrink: 1 }]}
+                    numberOfLines={1}
+                  >
+                    {t.name.split(" via ")[0]}
+                  </Text>
+                  {claimed ? (
+                    <View
+                      style={{
+                        backgroundColor: gold,
+                        borderRadius: 8,
+                        paddingHorizontal: 6,
+                        paddingVertical: 1,
+                      }}
+                    >
+                      <Text style={[s.kicker, { color: pine, fontSize: 8.5 }]}>
+                        CLAIMED ✓
+                      </Text>
+                    </View>
+                  ) : (
+                    <Text style={[s.kicker, { fontSize: 8.5 }]}>UNCLAIMED</Text>
+                  )}
+                </View>
+                <Text style={s.small}>
+                  {t.distance_mi.toFixed(1)} mi · ↑{" "}
+                  {t.elevation_gain_ft.toLocaleString()} ft ·{" "}
+                  {formatDifficulty(t.difficulty)}
+                </Text>
+              </View>
+              <ChevronRight size={18} color={pine} />
+            </Pressable>
+          );
+        })}
+      </View>
     </Hub>
   );
 }
