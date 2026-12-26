@@ -7,6 +7,7 @@ import {
   Animated,
   Platform,
 } from "react-native";
+import Share2 from "lucide-react-native/icons/share-2";
 import { LinearGradient } from "expo-linear-gradient";
 import { cream, pine, gold, sienna, serif, mono, ui } from "../theme/tokens";
 import { elapsed, title, type Point } from "../data/hikes";
@@ -14,10 +15,15 @@ import type { Trail } from "../types/schema";
 import { useTrailclaimStore } from "../data/Journal";
 import { useAuth } from "../services/supabase/AuthContext";
 import { s, Rocks, Stats, Button } from "../components/Field";
+import { NpsSummitIcon, NpsTrailheadIcon } from "../components/NpsSymbols";
 import { Topo } from "../components/Topo";
 import { Brand } from "../components/Brand";
 import { exportCard } from "../components/exportCard";
 import { playSfx } from "../services/audio/soundscape";
+import {
+  buildTrailShareUrl,
+  shareOrCopyLink,
+} from "../services/share/publicLinks";
 
 export interface CompletedOuting {
   trail: Trail;
@@ -53,6 +59,7 @@ export function Completion({
   const card = useRef<React.ComponentRef<typeof View>>(null);
   const [sharing, share] = useState(false);
   const [message, set] = useState("");
+  const [linkStatus, setLinkStatus] = useState("");
   const after = parkClaimPercent(t.park_id);
   const fill = useRef(new Animated.Value(Math.max(0, after - 10))).current;
 
@@ -315,7 +322,14 @@ export function Completion({
       </View>
 
       <View style={[s.sheet, { marginTop: -22 }]}>
-        <Text style={s.kicker}>{badge}</Text>
+        <View style={[s.row, { gap: 6 }]}>
+          {t.is_summit ? (
+            <NpsSummitIcon size={16} color={sienna} />
+          ) : (
+            <NpsTrailheadIcon size={16} color={sienna} />
+          )}
+          <Text style={s.kicker}>{badge}</Text>
+        </View>
         <View style={s.row}>
           <View style={{ flex: 1 }}>
             <Text style={s.title}>{displayName}</Text>
@@ -391,6 +405,35 @@ export function Completion({
           on={() => share(true)}
           color={gold}
         />
+        {!e.isCustom && (
+          <Button
+            name="Share Public Trail Link"
+            icon={<Share2 size={16} color={pine} />}
+            color={cream}
+            style={{ borderWidth: 1, borderColor: "#1a33262e" }}
+            on={() => {
+              playSfx("tap");
+              void shareOrCopyLink({
+                title: `${displayName} — Trailclaim`,
+                message: `Just hiked ${displayName} (${e.miles.toFixed(2)} mi · +${Math.round(e.gain).toLocaleString()} ft) on Trailclaim!`,
+                url: buildTrailShareUrl(t.id),
+              }).then((out) =>
+                setLinkStatus(
+                  out.status === "copied"
+                    ? "Public trail link copied!"
+                    : out.status === "shared"
+                      ? "Trail link shared!"
+                      : `Link: ${out.url}`,
+                ),
+              );
+            }}
+          />
+        )}
+        {!!linkStatus && (
+          <Text style={[s.small, { color: pine, textAlign: "center" }]}>
+            {linkStatus}
+          </Text>
+        )}
         <Button name="Return to Territory" on={back} />
       </View>
     </ScrollView>

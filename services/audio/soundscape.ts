@@ -34,6 +34,10 @@ async function ensureAudioMode() {
   }
 }
 
+export function isSoundscapeEnabled(): boolean {
+  return audioEnabled;
+}
+
 export function setSoundscapeEnabled(enabled: boolean) {
   audioEnabled = enabled;
   if (!enabled) {
@@ -51,7 +55,12 @@ export function setSoundscapeEnabled(enabled: boolean) {
     try {
       if (campfireActive && campfirePlayer) {
         campfirePlayer.play();
+        if (ambientPlayer) {
+          ambientPlayer.volume = 0.09;
+          ambientPlayer.play();
+        }
       } else if (ambientPlayer) {
+        ambientPlayer.volume = 0.22;
         ambientPlayer.play();
       }
     } catch {
@@ -106,10 +115,10 @@ export async function syncBiomeAmbient(biome: Biome, active: boolean) {
 }
 
 /**
- * Low, cozy wood-crackle ambient loop while on the Campfire screen.
- * Automatically pauses cleanly when leaving Campfire or when audio is disabled.
+ * Cozy stereo cedar campfire crackle layered with subtle biome-matched night ambience
+ * while on the Campfire screen. Automatically pauses cleanly when leaving or muted.
  */
-export async function syncCampfireCrackle(active: boolean) {
+export async function syncCampfireCrackle(active: boolean, biome?: Biome) {
   campfireActive = active;
   if (!active || !audioEnabled) {
     if (campfirePlayer) {
@@ -119,23 +128,33 @@ export async function syncCampfireCrackle(active: boolean) {
         // ignore
       }
     }
+    if (!active && ambientPlayer) {
+      try {
+        ambientPlayer.pause();
+      } catch {
+        // ignore
+      }
+    }
     return;
   }
 
   await ensureAudioMode();
 
-  // Gently pause biome wind while sitting right next to the campfire
-  if (ambientPlayer) {
-    try {
-      ambientPlayer.pause();
-    } catch {
-      // ignore
+  // Layer subtle biome night ambience underneath the crackling cedar fire (10% volume)
+  if (biome) {
+    await syncBiomeAmbient(biome, true);
+    if (ambientPlayer) {
+      try {
+        ambientPlayer.volume = 0.09;
+      } catch {
+        // ignore
+      }
     }
   }
 
   if (campfirePlayer) {
     try {
-      campfirePlayer.volume = 0.14;
+      campfirePlayer.volume = 0.22;
       campfirePlayer.play();
     } catch {
       // ignore
@@ -146,7 +165,7 @@ export async function syncCampfireCrackle(active: boolean) {
   try {
     const player = createAudioPlayer(CAMPFIRE_CRACKLE_SOURCE);
     player.loop = true;
-    player.volume = 0.14;
+    player.volume = 0.22;
     player.play();
     campfirePlayer = player;
   } catch {

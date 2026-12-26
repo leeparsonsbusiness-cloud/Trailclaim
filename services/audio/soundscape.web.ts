@@ -6,6 +6,10 @@ let enabled = true;
 let webCrackleEl: HTMLAudioElement | null = null;
 let crackleActive = false;
 
+export function isSoundscapeEnabled(): boolean {
+  return enabled;
+}
+
 export function setSoundscapeEnabled(next: boolean) {
   enabled = next;
   if (!next && webCrackleEl) {
@@ -23,7 +27,7 @@ export async function syncBiomeAmbient(_biome: Biome, _active: boolean) {
   // Web browsers block autoplay audio before user gesture; keep silent & clean on web preview.
 }
 
-export async function syncCampfireCrackle(active: boolean) {
+export async function syncCampfireCrackle(active: boolean, _biome?: Biome) {
   crackleActive = active;
   if (typeof window === "undefined" || typeof Audio === "undefined") return;
   if (!active || !enabled) {

@@ -163,27 +163,34 @@ export function shortParkName(name?: string | null): string {
   return name.split(" &")[0].replace(" National Forest", " NF").replace(" National Park", " NP");
 }
 
-// Semantic rock/mineral sprite mapper across all 9 photorealistic cells in assets/rocks.png:
-// 0: Banded Gneiss | 1: Granite | 2: Mica Schist
-// 3: Conglomerate  | 4: Sandstone | 5: Dark Shale/Gabbro/Basalt
-// 6: White Quartz/Anorthosite/Feldspar | 7: Red Jasper/Ironstone | 8: Greenstone/Diorite/Limestone
+// Semantic rock/mineral museum atlas mapper across all 16 studio specimens in assets/minerals-atlas.jpg (4x4):
+// Row 0: 0 Granite | 1 Milky Quartz | 2 Anorthosite/Feldspar | 3 Mica Schist
+// Row 1: 4 Banded Gneiss | 5 Sandstone | 6 Dark Basalt/Gabbro | 7 Slate/Shale
+// Row 2: 8 Conglomerate | 9 Red Jasper | 10 Pyrite | 11 Serpentine/Greenstone
+// Row 3: 12 Fossil Limestone | 13 Obsidian | 14 Pink Pegmatite | 15 Ironstone/Garnet
 function rockSpriteIndex(name: string): number {
-  const exact = rockNames.indexOf(name);
-  if (exact >= 0) return exact;
   const n = name.toLowerCase();
-  if (/(gneiss|migmatite|banded)/.test(n)) return 0;
-  if (/(granite|granodiorite|monzogranite|pegmatite|syenite)/.test(n)) return 1;
-  if (/(schist|mica|phyllite|muscovite|pyrite|talc)/.test(n)) return 2;
-  if (/(conglomerate|breccia|pebble|moraine|gravel|alluvium|cobble)/.test(n)) return 3;
-  if (/(sandstone|arkose|siltstone|calcite|dolomite|travertine|tuff)/.test(n)) return 4;
-  if (/(shale|slate|gabbro|basalt|obsidian|coal|mudstone|hornblende|biotite)/.test(n)) return 5;
-  if (/(quartz|crystal|gypsum|marble|alabaster)/.test(n)) return 6;
-  if (/(jasper|iron|hematite|red|ochre|garnet|ferruginous|siderite|rhyolite)/.test(n)) return 7;
-  if (/(anorthosite|feldspar|greenstone|serpentine|diorite|tonalite|andesite|limestone|chert|epidote|jade|dolostone)/.test(n)) return 8;
-  // Deterministic spread fallback so distinct uncommon minerals don't collide on cell 0
+  if (/(pegmatite|monzogranite|rose|potassium)/.test(n)) return 14;
+  if (/(granite|granodiorite|echo|syenite|diorite|tonalite)/.test(n)) return 0;
+  if (/(quartz|crystal|gypsum|calcite|alabaster|amethyst)/.test(n)) return 1;
+  if (/(anorthosite|feldspar|marble|plagioclase)/.test(n)) return 2;
+  if (/(schist|mica|phyllite|muscovite|talc|pelona)/.test(n)) return 3;
+  if (/(gneiss|migmatite|banded)/.test(n)) return 4;
+  if (/(sandstone|arkose|siltstone|berea|black hand|topanga|tuff)/.test(n)) return 5;
+  if (/(obsidian|glass)/.test(n)) return 13;
+  if (/(basalt|gabbro|andesite|volcanic|hornblende|biotite)/.test(n)) return 6;
+  if (/(slate|shale|mudstone|coal|bedford|chagrin)/.test(n)) return 7;
+  if (/(conglomerate|breccia|pebble|sharon|sespe|moraine|cobble)/.test(n)) return 8;
+  if (/(jasper|chert|flint|rhyolite|red)/.test(n)) return 9;
+  if (/(pyrite|gold|marcasite|sulfide|fool)/.test(n)) return 10;
+  if (/(serpentine|serpentinite|greenstone|jade|epidote|franciscan|olivine)/.test(n)) return 11;
+  if (/(limestone|fossil|dolomite|dolostone|crinoid|travertine|brachiopod)/.test(n)) return 12;
+  if (/(iron|hematite|siderite|concretion|garnet|ochre|ferruginous|nodule)/.test(n)) return 15;
+  const exact = rockNames.indexOf(name);
+  if (exact >= 0) return exact % 16;
   let hash = 0;
   for (let i = 0; i < n.length; i++) hash = (hash * 31 + n.charCodeAt(i)) | 0;
-  return Math.abs(hash) % 9;
+  return Math.abs(hash) % 16;
 }
 
 export function Mineral({
@@ -203,7 +210,7 @@ export function Mineral({
         height: size,
         borderRadius: 12,
         overflow: "hidden",
-        backgroundColor: "#e8e3d6",
+        backgroundColor: "#f2ede2",
       }}
     >
       {photoUri ? (
@@ -214,12 +221,12 @@ export function Mineral({
         />
       ) : (
         <Image
-          source={require("../assets/rocks.png")}
+          source={require("../assets/minerals-atlas.jpg")}
           style={{
-            width: size * 3,
-            height: size * 3,
-            left: -(i % 3) * size,
-            top: -Math.floor(i / 3) * size,
+            width: size * 4,
+            height: size * 4,
+            left: -(i % 4) * size,
+            top: -Math.floor(i / 4) * size,
           }}
         />
       )}

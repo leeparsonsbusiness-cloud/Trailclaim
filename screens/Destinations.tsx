@@ -13,6 +13,7 @@ import Crown from "lucide-react-native/icons/crown";
 import Volume2 from "lucide-react-native/icons/volume-2";
 import VolumeX from "lucide-react-native/icons/volume-x";
 import Trash2 from "lucide-react-native/icons/trash-2";
+import ShieldCheck from "lucide-react-native/icons/shield-check";
 import Check from "lucide-react-native/icons/check";
 import ChevronRight from "lucide-react-native/icons/chevron-right";
 import X from "lucide-react-native/icons/x";
@@ -24,6 +25,7 @@ import { Hub, Meter, Avatar, Props, Seal, HeaderImage, stamp } from "../componen
 import { s, Stats, Back, Button, formatDifficulty } from "../components/Field";
 import { Topo, type TerritoryTrackItem } from "../components/Topo";
 import { TrailheadKioskScreen } from "./Trailhead";
+import { LegalModal } from "./LegalModal";
 import { useTrailclaimStore } from "../data/Journal";
 import { useAuth } from "../services/supabase/AuthContext";
 import {
@@ -156,6 +158,7 @@ function ProfileScreen(p: Props) {
   } = useTrailclaimStore();
 
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [legalOpen, setLegalOpen] = useState(false);
   const [shareProfileBusy, setShareProfileBusy] = useState(false);
   const [shareProfileNote, setShareProfileNote] = useState("");
   const [checklistDismissed, setChecklistDismissed] = useState(false);
@@ -457,6 +460,23 @@ function ProfileScreen(p: Props) {
           </Pressable>
 
           <View style={s.line} />
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Privacy Policy and Trail Safety"
+            onPress={() => {
+              playSfx("tap");
+              setLegalOpen(true);
+            }}
+            style={[s.between, { minHeight: 38 }]}
+          >
+            <View style={s.row}>
+              <ShieldCheck size={17} color={pine} />
+              <Text style={s.label}>Privacy Policy & Trail Safety</Text>
+            </View>
+            <ChevronRight size={16} color={pine} />
+          </Pressable>
+
+          <View style={s.line} />
           <View style={s.row}>
             <Button
               name={syncing ? "Syncing..." : "Sync Now"}
@@ -507,6 +527,8 @@ function ProfileScreen(p: Props) {
           )}
         </View>
       )}
+
+      <LegalModal visible={legalOpen} onClose={() => setLegalOpen(false)} />
 
       <Text style={s.small}>
         {activePark.name} · Living Biome: {livingBiome.name}
@@ -916,6 +938,10 @@ function TrailsScreen(p: Props) {
 }
 
 function CastlePreviewScreen(p: Props) {
+  const { hikes, claimedTrailIds } = useTrailclaimStore();
+  const totalMiles = hikes.reduce((sum, h) => sum + h.distance_mi, 0);
+  const totalGain = hikes.reduce((sum, h) => sum + (h.elevation_gain_ft || 0), 0);
+
   return (
     <View
       style={{
@@ -950,31 +976,64 @@ function CastlePreviewScreen(p: Props) {
         style={{
           margin: 16,
           marginBottom: 26,
-          padding: 22,
+          padding: 20,
           borderRadius: 24,
-          backgroundColor: "#1a3326de",
+          backgroundColor: "#142a1fe8",
           borderWidth: 1,
-          borderColor: "#ffffff26",
-          gap: 10,
+          borderColor: "#d4a02455",
+          gap: 12,
         }}
       >
         <View
           style={[
             s.pill,
             {
-              backgroundColor: "#ffffff14",
+              backgroundColor: "#d4a02424",
               borderWidth: 1,
-              borderColor: "#ffffff33",
+              borderColor: gold,
             },
           ]}
         >
-          <Text style={[s.kicker, { color: cream }]}>COMING SOON</Text>
+          <Text style={[s.kicker, { color: gold }]}>COMING SOON</Text>
         </View>
         <Text style={[s.title, { color: cream }]}>Your Stronghold Awaits</Text>
-        <Text style={[s.label, { color: "#e8e3d6", lineHeight: 21 }]}>
-          Built from your real hiking milestones. Strictly separate from your
-          Real Rock Collection.
+        <Text style={[s.small, { color: "#dce6dd", lineHeight: 19 }]}>
+          Every real hike you claim today is automatically banked in your
+          account for when Castle launches. Strictly separate from your Real
+          Rock Collection.
         </Text>
+
+        {/* Banked for Launch Milestone Seam (3a) */}
+        <View
+          style={{
+            backgroundColor: "#0e1f17",
+            borderRadius: 14,
+            padding: 12,
+            borderWidth: 1,
+            borderColor: "#ffffff18",
+            gap: 8,
+          }}
+        >
+          <Text style={[s.kicker, { color: gold, fontSize: 9.5 }]}>
+            BANKED IN YOUR ACCOUNT FOR LAUNCH
+          </Text>
+          <View style={{ flexDirection: "row", justifyContent: "space-between" }}>
+            {[
+              ["CLAIMED TRAILS", String(claimedTrailIds.length)],
+              ["MILES LOGGED", `${totalMiles.toFixed(1)} mi`],
+              ["ELEVATION", `+${Math.round(totalGain).toLocaleString()} ft`],
+            ].map(([k, v]) => (
+              <View key={k} style={{ flex: 1 }}>
+                <Text style={{ fontSize: 15, color: cream, fontWeight: "700" }}>
+                  {v}
+                </Text>
+                <Text style={{ fontSize: 9, color: "#9eb4a0", letterSpacing: 0.6 }}>
+                  {k}
+                </Text>
+              </View>
+            ))}
+          </View>
+        </View>
       </View>
     </View>
   );

@@ -24,8 +24,11 @@ import MapPin from "lucide-react-native/icons/map-pin";
 import Trash2 from "lucide-react-native/icons/trash-2";
 import Compass from "lucide-react-native/icons/compass";
 import Camera from "lucide-react-native/icons/camera";
+import Volume2 from "lucide-react-native/icons/volume-2";
+import VolumeX from "lucide-react-native/icons/volume-x";
 
 import { Hub, Avatar, Props, stamp } from "../components/Hub";
+import { NpsCampfireIcon } from "../components/NpsSymbols";
 import { s, Button, Mineral, shortParkName } from "../components/Field";
 import { pine, gold, cream, sienna, ui } from "../theme/tokens";
 import { useTrailclaimStore } from "../data/Journal";
@@ -66,7 +69,11 @@ import type {
   UserProfile,
 } from "../types/schema";
 import { findBiome } from "../data/biomes";
-import { playSfx, syncCampfireCrackle } from "../services/audio/soundscape";
+import {
+  playSfx,
+  setSoundscapeEnabled,
+  syncCampfireCrackle,
+} from "../services/audio/soundscape";
 
 const webNoOutline =
   Platform.OS === "web"
@@ -142,7 +149,7 @@ function isSameCalendarDay(a: Date, b: Date): boolean {
 }
 
 export function CampfireHubScreen(p: Props) {
-  const { user, profile } = useAuth();
+  const { user, profile, updateProfile } = useAuth();
   const {
     parks,
     activePark,
@@ -158,13 +165,15 @@ export function CampfireHubScreen(p: Props) {
     [parks],
   );
 
-  // Subtle low-volume campfire wood crackle while sitting at Campfire
+  const audioOn = profile?.audio_enabled ?? true;
+
+  // Subtle cedar campfire crackle layered with active biome night ambience
   useEffect(() => {
-    void syncCampfireCrackle(true);
+    void syncCampfireCrackle(audioOn, p.biome);
     return () => {
       void syncCampfireCrackle(false);
     };
-  }, []);
+  }, [audioOn, p.biome]);
 
   const [tab, setTab] = useState(p.initialTab ?? 0);
 
@@ -560,6 +569,43 @@ export function CampfireHubScreen(p: Props) {
     <Hub
       {...p}
       kind="Campfire"
+      action={
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={
+            audioOn ? "Mute campfire soundscape" : "Unmute campfire soundscape"
+          }
+          onPress={() => {
+            const next = !audioOn;
+            setSoundscapeEnabled(next);
+            void syncCampfireCrackle(next, p.biome);
+            void updateProfile({ audio_enabled: next });
+          }}
+          style={{
+            backgroundColor: audioOn ? "#1a3326e6" : "#1a3326b0",
+            borderRadius: 22,
+            paddingHorizontal: 11,
+            minHeight: 40,
+            flexDirection: "row",
+            alignItems: "center",
+            gap: 5,
+            borderWidth: 1,
+            borderColor: audioOn ? "#d4a02466" : "#ffffff28",
+          }}
+        >
+          {audioOn ? (
+            <Volume2 size={16} color={gold} />
+          ) : (
+            <VolumeX size={16} color="#b8c4b9" />
+          )}
+          <Text
+            numberOfLines={1}
+            style={{ fontFamily: ui, fontSize: 11, color: cream }}
+          >
+            {audioOn ? "Fire" : "Muted"}
+          </Text>
+        </Pressable>
+      }
       tabs={[
         chatBadge > 0 ? `Friends (${chatBadge})` : "Friends",
         "Events",
@@ -1131,7 +1177,10 @@ export function CampfireHubScreen(p: Props) {
       {tab === 1 && (
         <>
           <View style={s.between}>
-            <Text style={s.title}>Meetups & Events</Text>
+            <View style={[s.row, { gap: 7 }]}>
+              <NpsCampfireIcon size={20} color={sienna} />
+              <Text style={s.title}>Meetups & Events</Text>
+            </View>
             <Button
               name={creatingEvent ? "Cancel" : "+ Host Hike"}
               color={creatingEvent ? cream : gold}

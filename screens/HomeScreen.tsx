@@ -19,7 +19,7 @@ import Navigation from "lucide-react-native/icons/navigation";
 import X from "lucide-react-native/icons/x";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { Brand } from "../components/Brand";
-import { Scene } from "../components/Scene";
+import { Scene, getBiomeLayout, useCoverFrame } from "../components/Scene";
 import { useTrailclaimStore } from "../data/Journal";
 import { useAuth } from "../services/supabase/AuthContext";
 import {
@@ -63,6 +63,8 @@ export function HomeScreen({
 
   const [interrupted, setInterrupted] = useState<ActiveSessionMeta | null>(null);
   const slide = useRef(new Animated.Value(600)).current;
+  const { frameW, frameH, offsetX, offsetY } = useCoverFrame();
+  const layout = getBiomeLayout(livingBiome.id);
 
   const pct = parkClaimPercent(activePark.park_id);
   const campfireAlerts = unreadCount + pendingFriendCount;
@@ -222,9 +224,12 @@ export function HomeScreen({
         </View>
       </SafeAreaView>
 
-      {/* Crisp Warm Cream Hotspot Pills Matching Mockups */}
-      {destinations.slice(0, 5).map(({ name, x, y, Icon }) => {
+      {/* Crisp Warm Cream Hotspot Pills Pixel-Locked to the Real Biome Trail Landmarks */}
+      {destinations.slice(0, 5).map(({ name, Icon }) => {
         const badgeCount = name === "Campfire" ? campfireAlerts : 0;
+        const node = layout.nodes[name as keyof typeof layout.nodes];
+        const px = offsetX + (node.x / 100) * frameW;
+        const py = offsetY + (node.y / 100) * frameH - 22;
         return (
           <Pressable
             key={name}
@@ -234,8 +239,8 @@ export function HomeScreen({
             onPress={() => navigate(name)}
             style={({ pressed }) => ({
               position: "absolute",
-              left: (x + "%") as `${number}%`,
-              top: (y + "%") as `${number}%`,
+              left: px,
+              top: py,
               transform: [
                 { translateX: "-50%" },
                 { translateY: "-50%" },
