@@ -740,25 +740,105 @@ export function RocksScreen(p: Props) {
               </View>
             </View>
 
-            {/* Viewfinder Frame */}
+            {/* Viewfinder Frame with Reticle Brackets */}
             <Pressable
               accessibilityRole="button"
               accessibilityLabel="Camera Scan"
               disabled={busy}
               onPress={() => void scanPhoto("camera")}
               style={({ pressed }) => ({
+                position: "relative",
                 borderRadius: 16,
-                borderWidth: 1.5,
-                borderStyle: "dashed",
-                borderColor: "#d4a02488",
+                borderWidth: 1,
+                borderColor: "#d4a02444",
                 backgroundColor: "#11241a",
                 paddingVertical: 22,
-                paddingHorizontal: 16,
+                paddingHorizontal: 18,
                 alignItems: "center",
                 gap: 8,
                 opacity: pressed || busy ? 0.78 : 1,
               })}
             >
+              {/* Gold Corner Reticle Brackets */}
+              <View
+                pointerEvents="none"
+                style={{
+                  position: "absolute",
+                  top: 10,
+                  left: 10,
+                  width: 18,
+                  height: 18,
+                  borderTopWidth: 2.5,
+                  borderLeftWidth: 2.5,
+                  borderColor: gold,
+                  borderTopLeftRadius: 5,
+                }}
+              />
+              <View
+                pointerEvents="none"
+                style={{
+                  position: "absolute",
+                  top: 10,
+                  right: 10,
+                  width: 18,
+                  height: 18,
+                  borderTopWidth: 2.5,
+                  borderRightWidth: 2.5,
+                  borderColor: gold,
+                  borderTopRightRadius: 5,
+                }}
+              />
+              <View
+                pointerEvents="none"
+                style={{
+                  position: "absolute",
+                  bottom: 10,
+                  left: 10,
+                  width: 18,
+                  height: 18,
+                  borderBottomWidth: 2.5,
+                  borderLeftWidth: 2.5,
+                  borderColor: gold,
+                  borderBottomLeftRadius: 5,
+                }}
+              />
+              <View
+                pointerEvents="none"
+                style={{
+                  position: "absolute",
+                  bottom: 10,
+                  right: 10,
+                  width: 18,
+                  height: 18,
+                  borderBottomWidth: 2.5,
+                  borderRightWidth: 2.5,
+                  borderColor: gold,
+                  borderBottomRightRadius: 5,
+                }}
+              />
+
+              <View
+                style={{
+                  backgroundColor: "#1d382a",
+                  borderRadius: 999,
+                  paddingHorizontal: 10,
+                  paddingVertical: 3,
+                  borderWidth: 1,
+                  borderColor: "#d4a02455",
+                }}
+              >
+                <Text
+                  style={{
+                    fontFamily: mono,
+                    fontSize: 9.5,
+                    letterSpacing: 0.7,
+                    color: gold,
+                  }}
+                >
+                  6–12 INCHES CLOSE · FILL 70% WITH TEXTURE
+                </Text>
+              </View>
+
               <View
                 style={{
                   width: 56,
@@ -796,8 +876,8 @@ export function RocksScreen(p: Props) {
                   lineHeight: 17,
                 }}
               >
-                Try a trail outcrop, creek pebble, or even a backyard stone right
-                now. Powered by real local geology.
+                Step 6–12 inches close in daylight so crystal & grain texture
+                fills the frame. Add a 2nd angle or physical clues if close.
               </Text>
             </Pressable>
 

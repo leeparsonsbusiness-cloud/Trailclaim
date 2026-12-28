@@ -1,5 +1,5 @@
 {
   "extends": "expo/tsconfig.base",
   "compilerOptions": { "strict": true },
-  "exclude": ["work", "dist", "node_modules"]
+  "exclude": ["work", "dist", "node_modules", "supabase/functions"]
 }
