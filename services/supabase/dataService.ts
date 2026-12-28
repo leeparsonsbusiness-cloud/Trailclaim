@@ -373,10 +373,13 @@ export interface RockIdentifyResponse {
 export async function identifyRockWithAi(input: {
   photoBase64: string;
   mimeType?: string;
+  secondaryPhotoBase64?: string | null;
+  secondaryMimeType?: string;
   lat: number | null;
   lng: number | null;
   trailId?: string | null;
   expectedRocks?: string[];
+  fieldClues?: string[];
 }): Promise<RockIdentifyResponse> {
   if (!supabase) return { error: "Supabase not configured", isOffline: true };
   try {
@@ -384,10 +387,17 @@ export async function identifyRockWithAi(input: {
       body: {
         photo_base64: input.photoBase64,
         mime_type: input.mimeType || "image/jpeg",
+        ...(input.secondaryPhotoBase64
+          ? {
+              secondary_photo_base64: input.secondaryPhotoBase64,
+              secondary_mime_type: input.secondaryMimeType || "image/jpeg",
+            }
+          : {}),
         lat: input.lat,
         lng: input.lng,
         trail_id: input.trailId ?? null,
         expected_rocks: input.expectedRocks ?? [],
+        field_clues: input.fieldClues ?? [],
       },
     });
     if (error) {

@@ -130,6 +130,12 @@ export function RocksScreen(p: Props) {
   // Scanner & Field Card Reveal state
   const [busy, setBusy] = useState(false);
   const [photoUri, setPhotoUri] = useState<string | null>(null);
+  const [photoBase64, setPhotoBase64] = useState<string | null>(null);
+  const [photoMime, setPhotoMime] = useState<string>("image/jpeg");
+  const [secondPhotoUri, setSecondPhotoUri] = useState<string | null>(null);
+  const [secondPhotoBase64, setSecondPhotoBase64] = useState<string | null>(null);
+  const [secondPhotoMime, setSecondPhotoMime] = useState<string>("image/jpeg");
+  const [fieldClues, setFieldClues] = useState<string[]>([]);
   const [gpsCoord, setGpsCoord] = useState<[number, number] | null>(null);
   const [reveal, setReveal] = useState<RockIdentifyResponse | null>(null);
   const [scanMsg, setScanMsg] = useState("");
@@ -250,6 +256,11 @@ export function RocksScreen(p: Props) {
 
     const asset = picked.assets[0];
     setPhotoUri(asset.uri);
+    setPhotoBase64(asset.base64 ?? null);
+    setPhotoMime(asset.mimeType ?? "image/jpeg");
+    setSecondPhotoUri(null);
+    setSecondPhotoBase64(null);
+    setFieldClues([]);
     setBusy(true);
     try {
       const coord = await getGps();
@@ -304,6 +315,72 @@ export function RocksScreen(p: Props) {
     } finally {
       setBusy(false);
     }
+  }
+
+  async function recheckRock(opts?: {
+    extraBase64?: string | null;
+    extraMime?: string;
+    clues?: string[];
+  }) {
+    if (!photoBase64 || busy) return;
+    setBusy(true);
+    setScanMsg("");
+    try {
+      const nextSecondB64 =
+        opts && "extraBase64" in opts ? opts.extraBase64 : secondPhotoBase64;
+      const nextSecondMime = opts?.extraMime ?? secondPhotoMime;
+      const nextClues = opts?.clues ?? fieldClues;
+      const aiRes = await identifyRockWithAi({
+        photoBase64,
+        mimeType: photoMime,
+        secondaryPhotoBase64: nextSecondB64,
+        secondaryMimeType: nextSecondMime,
+        lat: gpsCoord ? gpsCoord[1] : null,
+        lng: gpsCoord ? gpsCoord[0] : null,
+        expectedRocks: activeCatalog.specimens.map((x) => x.name),
+        fieldClues: nextClues,
+      });
+      if (aiRes.error || !aiRes.rock_name) {
+        setScanMsg(
+          aiRes.error
+            ? `Re-check error: ${aiRes.error}`
+            : "Could not refine identification. Try brighter light.",
+        );
+        return;
+      }
+      playSfx("rock");
+      setReveal(aiRes);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function addSecondAngle(source: "camera" | "library") {
+    if (!photoBase64 || busy) return;
+    const perm =
+      source === "camera"
+        ? await ImagePicker.requestCameraPermissionsAsync()
+        : await ImagePicker.requestMediaLibraryPermissionsAsync();
+    if (!perm.granted) {
+      setScanMsg("Permission needed to add a second close-up photo.");
+      return;
+    }
+    const picked =
+      source === "camera"
+        ? await ImagePicker.launchCameraAsync({ quality: 0.4, base64: true })
+        : await ImagePicker.launchImageLibraryAsync({
+            quality: 0.4,
+            base64: true,
+          });
+    if (picked.canceled || !picked.assets?.[0]?.base64) return;
+    const a2 = picked.assets[0];
+    setSecondPhotoUri(a2.uri);
+    setSecondPhotoBase64(a2.base64 ?? null);
+    setSecondPhotoMime(a2.mimeType ?? "image/jpeg");
+    await recheckRock({
+      extraBase64: a2.base64 ?? null,
+      extraMime: a2.mimeType ?? "image/jpeg",
+    });
   }
 
   async function confirmSaveRock(chosenName?: string) {
@@ -819,10 +896,22 @@ export function RocksScreen(p: Props) {
               </View>
 
               {photoUri && (
-                <Image
-                  source={{ uri: photoUri }}
-                  style={{ width: "100%", height: 190, borderRadius: 14 }}
-                />
+                <View style={[s.row, { gap: 8 }]}>
+                  <Image
+                    source={{ uri: photoUri }}
+                    style={{
+                      flex: 1,
+                      height: secondPhotoUri ? 150 : 190,
+                      borderRadius: 14,
+                    }}
+                  />
+                  {secondPhotoUri && (
+                    <Image
+                      source={{ uri: secondPhotoUri }}
+                      style={{ flex: 1, height: 150, borderRadius: 14 }}
+                    />
+                  )}
+                </View>
               )}
 
               <View>
@@ -838,7 +927,98 @@ export function RocksScreen(p: Props) {
                 <Text style={s.small}>{reveal.geology_note}</Text>
               )}
 
-              {(reveal.confidence ?? 100) < 80 && reveal.second_guess && (
+              {/* Accuracy Boosters: 2nd Close-Up Angle + 1-Tap Physical Field Clues */}
+              {photoBase64 && (
+                <View
+                  style={[
+                    s.box,
+                    { backgroundColor: "#f7f3ea", borderColor: "#1a332620", gap: 9 },
+                  ]}
+                >
+                  <View style={s.between}>
+                    <Text style={[s.kicker, { color: pine, fontSize: 9.5 }]}>
+                      REFINE ACCURACY (OPTIONAL)
+                    </Text>
+                    <Pressable
+                      accessibilityRole="button"
+                      disabled={busy}
+                      onPress={() => void addSecondAngle("camera")}
+                      style={{
+                        backgroundColor: "#e8e3d6",
+                        borderRadius: 14,
+                        paddingHorizontal: 10,
+                        minHeight: 30,
+                        flexDirection: "row",
+                        alignItems: "center",
+                        gap: 5,
+                      }}
+                    >
+                      <Camera size={12} color={pine} />
+                      <Text style={{ fontFamily: ui, fontSize: 11, color: pine }}>
+                        {secondPhotoUri ? "Retake 2nd Angle" : "+ 2nd Angle"}
+                      </Text>
+                    </Pressable>
+                  </View>
+                  <Text style={[s.small, { fontSize: 11 }]}>
+                    Tap any physical cues you feel in hand, then re-check:
+                  </Text>
+                  <View style={[s.row, { flexWrap: "wrap", gap: 6 }]}>
+                    {[
+                      "Scratches glass (hard)",
+                      "Feels unusually heavy",
+                      "Metallic / sparkles",
+                      "Flaky or layered",
+                      "Glassy smooth",
+                      "Chalky / soft",
+                    ].map((clue) => {
+                      const on = fieldClues.includes(clue);
+                      return (
+                        <Pressable
+                          key={clue}
+                          accessibilityRole="button"
+                          onPress={() => {
+                            playSfx("tap");
+                            setFieldClues((cur) =>
+                              cur.includes(clue)
+                                ? cur.filter((x) => x !== clue)
+                                : [...cur, clue],
+                            );
+                          }}
+                          style={{
+                            backgroundColor: on ? pine : "#ebe6da",
+                            borderRadius: 14,
+                            paddingHorizontal: 10,
+                            minHeight: 30,
+                            justifyContent: "center",
+                            borderWidth: 1,
+                            borderColor: on ? gold : "#1a33261a",
+                          }}
+                        >
+                          <Text
+                            style={{
+                              fontFamily: ui,
+                              fontSize: 11,
+                              color: on ? cream : pine,
+                            }}
+                          >
+                            {on ? `✓ ${clue}` : clue}
+                          </Text>
+                        </Pressable>
+                      );
+                    })}
+                  </View>
+                  {fieldClues.length > 0 && (
+                    <Button
+                      name={busy ? "Re-checking..." : "Re-Check with Field Clues"}
+                      color={pine}
+                      disabled={busy}
+                      on={() => void recheckRock()}
+                    />
+                  )}
+                </View>
+              )}
+
+              {(reveal.confidence ?? 100) < 88 && reveal.second_guess && (
                 <View
                   style={[
                     s.box,
