@@ -67,6 +67,9 @@ Deno.serve(async (req: Request) => {
     }
 
     const body = await req.json();
+    if(body?.owner_id && body.owner_id!==user.id){
+      return new Response(JSON.stringify({error:"Session changed"}),{status:403,headers:CORS})
+    }
     const primaryImg = cleanBase64(body?.photo_base64, body?.mime_type || "image/jpeg");
     const secondaryImg = cleanBase64(
       body?.secondary_photo_base64,
@@ -245,6 +248,25 @@ Return ONLY valid JSON matching this exact schema:
     const rawText = candidates?.[0]?.content?.parts?.[0]?.text ?? "{}";
     const cleanedJson = rawText.replace(/^```json\s*/i, "").replace(/```$/i, "").trim();
     const parsed = JSON.parse(cleanedJson);
+
+    // A successful model response is evidence only. Reward settlement requires
+    // a confirmed record with this same owner, capture ID and returned name.
+    if(body.capture_id && parsed.is_rock===true && typeof parsed.rock_name==="string"){
+      const digest=await crypto.subtle.digest("SHA-256", Uint8Array.from(atob(primaryImg.data),c=>c.charCodeAt(0)))
+      const fingerprint=Array.from(new Uint8Array(digest),b=>b.toString(16).padStart(2,"0")).join("")
+      const admin=createClient(Deno.env.get("SUPABASE_URL")!,Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!,{
+        auth:{persistSession:false,autoRefreshToken:false}
+      })
+      const {error}=await admin.rpc("stronghold_attest",{
+        p_owner:user.id,p_capture:body.capture_id,p_hash:fingerprint,
+        p_time:new Date(body.captured_at).toISOString(),
+        p_names:[parsed.rock_name,parsed.second_guess].filter(n=>typeof n==="string"&&n.length>0),
+        p_confidence:Math.round(Number(parsed.confidence)||0),p_live:body.live_hike===true
+      })
+      if(error){
+        return new Response(JSON.stringify({error:"Cannot verify scan yet. Please retry.",retryable:true}),{status:503,headers:{...CORS,"Content-Type":"application/json"}})
+      }
+    }
 
     return new Response(
       JSON.stringify({

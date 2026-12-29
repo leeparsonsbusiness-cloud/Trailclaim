@@ -140,6 +140,12 @@ export interface PublicShareRecord {
 }
 
 export interface OfflineRockQueueItem {
+  userId: string;
+  live: boolean;
+  mime?: string;
+  publicHighlights?: boolean;
+  chosenName?: string;
+  parkId?: string;
   localId: string;
   photoUri: string;
   photoBase64?: string;

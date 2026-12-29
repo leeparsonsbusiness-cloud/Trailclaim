@@ -386,7 +386,7 @@ export function Completion({
         ) : (
           <Text style={s.small}>
             No rocks scanned on this outing. Tap Scan Rock on your next hike to
-            build your Real Rock Collection (kept forever, separate from Castle).
+            build your digital rock collection. Crafting never spends a specimen.
           </Text>
         )}
 

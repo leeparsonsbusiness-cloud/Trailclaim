@@ -4,13 +4,14 @@ import {
   useContext,
   useEffect,
   useState,
+  useRef,
   type ReactNode,
 } from "react";
 import { AppState, Platform } from "react-native";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import type { User } from "@supabase/supabase-js";
 import { supabase, isSupabaseConfigured } from "./client";
-import { listPendingHikes } from "../offline/offlineDb";
+import { pendingFor } from "../offline/trailPacks";
 import { syncAllPendingHikes } from "../offline/trailPacks";
 import {
   deleteMyAccountRemote,
@@ -151,11 +152,23 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [syncing, setSyncing] = useState(false);
   const [lastSyncNote, setLastSyncNote] = useState("");
 
+  useEffect(() => {
+    setPendingRocks(0);
+    setPendingHikes(0);
+    setLastSyncNote("");
+  }, [user?.id]);
+  const running = useRef(new Set<string>());
   const refreshQueue = useCallback(async () => {
+    const uid = (await supabase?.auth.getSession())?.data.session?.user.id;
+    if (!uid) {
+      setPendingHikes(0);
+      setPendingRocks(0);
+      return;
+    }
     try {
       const [hikes, rocks] = await Promise.all([
-        listPendingHikes(),
-        listOfflineRockQueue(),
+        pendingFor(uid),
+        listOfflineRockQueue(uid),
       ]);
       setPendingHikes(hikes.length);
       setPendingRocks(rocks.length);
@@ -165,15 +178,20 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const syncOfflineRocks = useCallback(async (uid: string) => {
-    const queued = await listOfflineRockQueue();
+    const queued = await listOfflineRockQueue(uid);
     let identified = 0;
     let lastError = "";
     for (const item of queued) {
       if (!item.photoBase64) {
-        await removeOfflineRockScan(item.localId);
+        lastError = "Queued image is missing.";
         continue;
       }
       const res = await identifyRockWithAi({
+        userId: uid,
+        captureId: item.localId,
+        capturedAt: item.capturedAt,
+        live: item.live,
+        mimeType: item.mime,
         photoBase64: item.photoBase64,
         lat: item.lat,
         lng: item.lng,
@@ -185,26 +203,38 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         continue;
       }
       if (res.is_rock === false) {
-        await removeOfflineRockScan(item.localId);
+        await removeOfflineRockScan(uid, item.localId);
         continue;
       }
       if (res.rock_name) {
-        await saveRockSpecimen({
+        const saved = await saveRockSpecimen({
+          captureId: item.localId,
+          capturedAt: item.capturedAt,
+          parkId: item.parkId,
+          publicHighlights: item.publicHighlights ?? false,
           userId: uid,
           trailId: item.trailId,
-          rockName: res.rock_name,
+          rockName: item.chosenName ?? res.rock_name,
           category: res.category,
           rarity: res.rarity ?? "Common",
           confidence: res.confidence ?? null,
           geologyUnit: res.geology_unit,
           geologyAge: res.geology_age,
           geologyNote: res.geology_note,
-          photoUri: item.photoUri,
+          photoUri:
+            "data:" +
+            (item.mime || "image/jpeg") +
+            ";base64," +
+            item.photoBase64,
           lat: item.lat,
           lng: item.lng,
           matchedHunt: Boolean(res.matched_hunt_name),
         });
-        await removeOfflineRockScan(item.localId);
+        if (!saved) {
+          lastError = "Could not save. Will retry.";
+          continue;
+        }
+        await removeOfflineRockScan(uid, item.localId);
         identified++;
       }
     }
@@ -213,16 +243,22 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const syncNow = useCallback(async () => {
     if (!supabase) return;
+    const uid = (await supabase.auth.getSession()).data.session?.user.id;
+    if (!uid || running.current.has(uid)) return;
+    running.current.add(uid);
     setSyncing(true);
     try {
       const {
         data: { user: u },
       } = await supabase.auth.getUser();
-      const res = await syncAllPendingHikes();
+      if (u?.id !== uid) return;
+      const res = await syncAllPendingHikes(uid);
       const rockRes = u
         ? await syncOfflineRocks(u.id)
         : { identified: 0, lastError: "" };
-      const remainingRocks = (await listOfflineRockQueue()).length;
+      if ((await supabase.auth.getSession()).data.session?.user.id !== uid)
+        return;
+      const remainingRocks = (await listOfflineRockQueue(uid)).length;
       setPendingHikes(res.remainingCount);
       setPendingRocks(remainingRocks);
 
@@ -246,8 +282,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       } else {
         setLastSyncNote("Everything synced.");
       }
+    } catch {
+      setLastSyncNote("Offline items waiting for connection.");
     } finally {
-      setSyncing(false);
+      running.current.delete(uid);
+      setSyncing(running.current.size > 0);
     }
   }, [syncOfflineRocks]);
 
@@ -260,9 +299,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     // Hydrate cached profile immediately for zero-signal cold launches
     void AsyncStorage.getItem(PROFILE_CACHE_KEY)
-      .then((raw) => {
+      .then(async (raw) => {
         if (raw) {
           const cached = JSON.parse(raw) as UserProfile;
+          if (
+            (await supabase?.auth.getSession())?.data.session?.user.id !==
+            cached.id
+          )
+            return;
           setProfile((prev) => prev ?? cached);
           setSoundscapeEnabled(cached.audio_enabled ?? true);
         }
@@ -282,6 +326,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         if (!mounted) return;
         const u = data.session?.user ?? null;
         setUser(u);
+        setProfile((prev) => (prev?.id === u?.id ? prev : null));
         if (u) {
           void ensureAndLoadProfile(u).then((p) => {
             if (mounted && p) setProfile(p);
@@ -302,6 +347,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       (_event, session) => {
         const u = session?.user ?? null;
         setUser(u);
+        setProfile((prev) => (prev?.id === u?.id ? prev : null));
         if (u) {
           void ensureAndLoadProfile(u).then((p) => {
             if (mounted && p) setProfile(p);
@@ -472,7 +518,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       value={{
         configured: isSupabaseConfigured,
         user,
-        profile,
+        profile: profile?.id === user?.id ? profile : null,
         loading,
         pendingHikes,
         pendingRocks,

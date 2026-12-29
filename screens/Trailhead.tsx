@@ -56,6 +56,8 @@ import type {
 } from "../types/schema";
 import { pine, cream, sienna, gold, serif, ui, mono } from "../theme/tokens";
 import { useTrailclaimStore } from "../data/Journal";
+import { randomUUID } from "expo-crypto";
+import { castleEnabled } from "../stronghold/api";
 import { useAuth } from "../services/supabase/AuthContext";
 import { useHike, isWebPreview } from "../data/useHike";
 import { elapsed, title, distance, gpsRoute, type Point } from "../data/hikes";
@@ -960,6 +962,8 @@ export function TrailheadKioskScreen({
             });
       if (picked.canceled || !picked.assets?.[0]) return;
       const asset = picked.assets[0];
+      if (!user) return;
+      const capture = { captureId: randomUUID(), capturedAt: Date.now() };
       const pt = hike.currentCoord ?? userCoord;
       const expected = (
         recorded
@@ -970,6 +974,9 @@ export function TrailheadKioskScreen({
       setScanBusy(true);
       const aiRes = asset.base64
         ? await identifyRockWithAi({
+            ...capture,
+            userId: user.id,
+            live: !recorded && !isWebPreview,
             photoBase64: asset.base64,
             mimeType: asset.mimeType ?? "image/jpeg",
             lat: pt ? pt[1] : activeTrail.head_lat ?? null,
@@ -979,10 +986,14 @@ export function TrailheadKioskScreen({
           })
         : { error: "Missing image data" };
 
-      if (aiRes.isOffline) {
+      const queueScan = async () => {
         // Offline -> queue cleanly so it auto-identifies once signal returns!
         await enqueueOfflineRockScan({
-          localId: `rock-${Date.now()}`,
+          localId: capture.captureId,
+          userId: user.id,
+          live: !recorded && !isWebPreview,
+          mime: asset.mimeType ?? "image/jpeg",
+          publicHighlights: profile?.public_highlights ?? false,
           photoUri: asset.uri,
           photoBase64: asset.base64 ?? undefined,
           lat: pt ? pt[1] : null,
@@ -990,16 +1001,20 @@ export function TrailheadKioskScreen({
           trailId: recorded ? null : activeTrail.id,
           trailName: activeTrail.name,
           expectedRocks: expected,
-          capturedAt: Date.now(),
+          capturedAt: capture.capturedAt,
         });
         await refreshQueue();
         setScanNotice(
           "Saved offline! Photo will auto-identify once back in service.",
         );
         return;
-      }
+      };
 
-      if (aiRes.error || !aiRes.rock_name) {
+      if (aiRes.isOffline) {
+        await queueScan();
+        return;
+      }
+      if (aiRes.is_rock === false || aiRes.error || !aiRes.rock_name) {
         setScanNotice(
           aiRes.error
             ? `Scanner error: ${aiRes.error}`
@@ -1010,7 +1025,9 @@ export function TrailheadKioskScreen({
 
       const rockName = aiRes.rock_name;
       if (user) {
-        await saveRockSpecimen({
+        const saved = await saveRockSpecimen({
+          ...capture,
+          publicHighlights: profile?.public_highlights ?? false,
           userId: user.id,
           trailId: recorded ? null : activeTrail.id,
           rockName,
@@ -1025,6 +1042,10 @@ export function TrailheadKioskScreen({
           lng: pt ? pt[0] : null,
           matchedHunt: Boolean(aiRes.matched_hunt_name),
         });
+        if (!saved) {
+          await queueScan();
+          return;
+        }
         void refreshAll();
       }
       playSfx("rock");
@@ -1033,7 +1054,10 @@ export function TrailheadKioskScreen({
       }
       hike.attachPhoto(rockName, asset.uri);
       setScanNotice(
-        `Identified: ${rockName} (${aiRes.confidence ?? 88}% · ${aiRes.geology_unit ?? "Local bedrock"})`,
+        `Identified: ${rockName} (${aiRes.confidence ?? 88}% · ${aiRes.geology_unit ?? "Local bedrock"})` +
+          (castleEnabled
+            ? " • Saved. Open Castle after your hike to check rewards."
+            : ""),
       );
     } finally {
       setScanBusy(false);
@@ -1073,7 +1097,7 @@ export function TrailheadKioskScreen({
 
     // Optimistic local record + real Supabase cloud save & PostGIS verification (BOTH curated & custom!)
     if (!isWebPreview && user) {
-      const localId = `hike-${nowMs}`;
+      const localId = randomUUID();
       addLocalHikeOptimistic({
         id: localId,
         user_id: user.id,
@@ -1095,6 +1119,7 @@ export function TrailheadKioskScreen({
       });
 
       const queued = {
+        userId: user.id,
         localId,
         trailId: recorded ? null : t.id,
         isCustom: recorded,

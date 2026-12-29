@@ -32,6 +32,8 @@ import { Topo } from "../components/Topo";
 import { exportCard } from "../components/exportCard";
 import { pine, gold, cream, sienna, serif, ui, mono } from "../theme/tokens";
 import { useTrailclaimStore } from "../data/Journal";
+import { randomUUID } from "expo-crypto";
+import { RewardCard } from "../stronghold/Castle";
 import { useAuth } from "../services/supabase/AuthContext";
 import {
   catalogForPark,
@@ -129,6 +131,7 @@ export function RocksScreen(p: Props) {
 
   // Scanner & Field Card Reveal state
   const [busy, setBusy] = useState(false);
+  const capture = useRef({ captureId: "", capturedAt: 0 });
   const [photoUri, setPhotoUri] = useState<string | null>(null);
   const [photoBase64, setPhotoBase64] = useState<string | null>(null);
   const [photoMime, setPhotoMime] = useState<string>("image/jpeg");
@@ -207,12 +210,12 @@ export function RocksScreen(p: Props) {
   }, [pinnedRocks, selectedMapRockId, rocks]);
 
   async function reloadQueue() {
-    setOfflineQueue(await listOfflineRockQueue());
+    setOfflineQueue(await listOfflineRockQueue(user?.id));
   }
 
   useEffect(() => {
     void reloadQueue();
-  }, [rocks.length]);
+  }, [rocks.length, user?.id, syncing]);
 
   useEffect(() => {
     setGuideParkId(activePark.park_id);
@@ -255,6 +258,8 @@ export function RocksScreen(p: Props) {
     if (picked.canceled || !picked.assets?.[0]) return;
 
     const asset = picked.assets[0];
+    if (!user) return;
+    capture.current = { captureId: randomUUID(), capturedAt: Date.now() };
     setPhotoUri(asset.uri);
     setPhotoBase64(asset.base64 ?? null);
     setPhotoMime(asset.mimeType ?? "image/jpeg");
@@ -268,6 +273,9 @@ export function RocksScreen(p: Props) {
 
       const aiRes = asset.base64
         ? await identifyRockWithAi({
+            ...capture.current,
+            userId: user.id,
+            live: false,
             photoBase64: asset.base64,
             mimeType: asset.mimeType ?? "image/jpeg",
             lat: coord ? coord[1] : null,
@@ -278,14 +286,19 @@ export function RocksScreen(p: Props) {
 
       if (aiRes.isOffline) {
         await enqueueOfflineRockScan({
-          localId: `rock-${Date.now()}`,
+          localId: capture.current.captureId,
+          userId: user.id,
+          live: false,
+          mime: asset.mimeType ?? "image/jpeg",
+          parkId: activePark.park_id,
+          publicHighlights: profile?.public_highlights ?? false,
           photoUri: asset.uri,
           photoBase64: asset.base64 ?? undefined,
           lat: coord ? coord[1] : null,
           lng: coord ? coord[0] : null,
           trailId: null,
           expectedRocks: activeCatalog.specimens.map((x) => x.name),
-          capturedAt: Date.now(),
+          capturedAt: capture.current.capturedAt,
         });
         await Promise.all([reloadQueue(), refreshQueue()]);
         setScanMsg(
@@ -322,7 +335,7 @@ export function RocksScreen(p: Props) {
     extraMime?: string;
     clues?: string[];
   }) {
-    if (!photoBase64 || busy) return;
+    if (!user || !photoBase64 || busy) return;
     setBusy(true);
     setScanMsg("");
     try {
@@ -331,6 +344,9 @@ export function RocksScreen(p: Props) {
       const nextSecondMime = opts?.extraMime ?? secondPhotoMime;
       const nextClues = opts?.clues ?? fieldClues;
       const aiRes = await identifyRockWithAi({
+        ...capture.current,
+        userId: user.id,
+        live: false,
         photoBase64,
         mimeType: photoMime,
         secondaryPhotoBase64: nextSecondB64,
@@ -356,7 +372,7 @@ export function RocksScreen(p: Props) {
   }
 
   async function addSecondAngle(source: "camera" | "library") {
-    if (!photoBase64 || busy) return;
+    if (!user || !photoBase64 || busy) return;
     const perm =
       source === "camera"
         ? await ImagePicker.requestCameraPermissionsAsync()
@@ -384,11 +400,12 @@ export function RocksScreen(p: Props) {
   }
 
   async function confirmSaveRock(chosenName?: string) {
-    if (!user || !reveal) return;
+    if (!user || !reveal || busy || reveal.is_rock === false) return;
     setBusy(true);
     try {
       const finalName = chosenName || reveal.rock_name || "Unknown Rock";
       const saved = await saveRockSpecimen({
+        ...capture.current,
         userId: user.id,
         trailId: null,
         parkId: activePark.park_id,
@@ -414,7 +431,28 @@ export function RocksScreen(p: Props) {
         await refreshAll();
         setInspectRock(saved);
         setTab(1);
-      }
+      } else if (photoUri && photoBase64) {
+        await enqueueOfflineRockScan({
+          localId: capture.current.captureId,
+          userId: user.id,
+          live: false,
+          capturedAt: capture.current.capturedAt,
+          photoBase64,
+          photoUri,
+          mime: photoMime,
+          chosenName: finalName,
+          lat: gpsCoord?.[1] ?? null,
+          lng: gpsCoord?.[0] ?? null,
+          trailId: null,
+          parkId: activePark.park_id,
+          publicHighlights: profile?.public_highlights ?? false,
+          expectedRocks: activeCatalog.specimens.map((x) => x.name),
+        });
+        await Promise.all([refreshQueue(), reloadQueue()]);
+        setScanMsg("Save pending. Your photo is in the offline queue.");
+      } else setScanMsg("Could not save. Please try again.");
+    } catch {
+      setScanMsg("Could not save yet. Please try again.");
     } finally {
       setBusy(false);
     }
@@ -1181,7 +1219,7 @@ export function RocksScreen(p: Props) {
                     accessibilityRole="button"
                     accessibilityLabel="Remove queued rock"
                     onPress={() =>
-                      void removeOfflineRockScan(q.localId).then(() =>
+                      void removeOfflineRockScan(q.userId, q.localId).then(() =>
                         Promise.all([reloadQueue(), refreshQueue()]),
                       )
                     }
@@ -1265,8 +1303,7 @@ export function RocksScreen(p: Props) {
 
           <Text style={[s.small, { fontSize: 11, textAlign: "center" }]}>
             Leave No Trace: Collect photos and geology memories—leave rocks
-            where you find them. Kept permanently separate from future Castle
-            gameplay.
+            where you find them. Crafting never spends a discovery.
           </Text>
         </>
       )}
@@ -1315,6 +1352,11 @@ export function RocksScreen(p: Props) {
                 .filter(Boolean)
                 .join(" · ")}
             </Text>
+            <RewardCard
+              key={inspectRock.id}
+              id={inspectRock.id}
+              visit={() => p.navigate?.("Castle")}
+            />
             {!!inspectRock.geology_note && (
               <Text style={s.small}>{inspectRock.geology_note}</Text>
             )}

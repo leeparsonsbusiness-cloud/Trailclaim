@@ -17,10 +17,23 @@
     "production": {
       "autoIncrement": true,
       "channel": "production"
+    },
+    "stronghold": {
+      "extends": "production",
+      "environment": "production",
+      "channel": "stronghold-testflight",
+      "env": {
+        "EXPO_PUBLIC_STRONGHOLD_ENABLED": "true"
+      }
     }
   },
   "submit": {
     "production": {
+      "ios": {
+        "ascAppId": "6850130224"
+      }
+    },
+    "stronghold": {
       "ios": {
         "ascAppId": "6850130224"
       }

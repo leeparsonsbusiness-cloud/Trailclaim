@@ -1,3 +1,4 @@
+import { castleEnabled } from "../../stronghold/api";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { supabase } from "./client";
 import { dispatchPush } from "../notifications/push";
@@ -223,6 +224,7 @@ export async function fetchUserHikes(userId?: string): Promise<HikeRecord[]> {
 }
 
 export async function saveAndVerifyHike(input: {
+  id: string;
   userId: string;
   trailId: string | null;
   isCustom: boolean;
@@ -257,6 +259,10 @@ export async function saveAndVerifyHike(input: {
   const { data: inserted, error } = await supabase
     .from("hikes")
     .insert({
+      id: input.id,
+      started_at: new Date(
+        input.completedAt - input.durationSec * 1000,
+      ).toISOString(),
       user_id: input.userId,
       trail_id: input.isCustom ? null : input.trailId,
       is_custom: input.isCustom,
@@ -274,7 +280,28 @@ export async function saveAndVerifyHike(input: {
     .select("id")
     .single();
 
-  if (error || !inserted) {
+  const saved =
+    error?.code === "23505"
+      ? (
+          await supabase
+            .from("hikes")
+            .select("id,gps_verified,route_coverage_pct,summit_reached,status")
+            .eq("id", input.id)
+            .eq("user_id", input.userId)
+            .maybeSingle()
+        ).data
+      : null;
+  const hike = inserted ?? saved;
+  if (saved?.gps_verified)
+    return {
+      hikeId: saved.id,
+      synced: true,
+      gpsVerified: true,
+      routeCoveragePct: saved.route_coverage_pct,
+      summitReached: saved.summit_reached,
+      status: "verified",
+    };
+  if (!hike) {
     return {
       synced: false,
       gpsVerified: false,
@@ -287,7 +314,7 @@ export async function saveAndVerifyHike(input: {
 
   if (input.isCustom) {
     return {
-      hikeId: inserted.id,
+      hikeId: hike.id,
       synced: true,
       gpsVerified: false,
       routeCoveragePct: 0,
@@ -296,13 +323,16 @@ export async function saveAndVerifyHike(input: {
     };
   }
 
-  const { data: verified } = await supabase.rpc("verify_hike_claim", {
-    p_hike_id: inserted.id,
-  });
+  const { data: verified, error: verificationError } = await supabase.rpc(
+    "verify_hike_claim",
+    {
+      p_hike_id: hike.id,
+    },
+  );
   const row = Array.isArray(verified) ? verified[0] : verified;
   return {
-    hikeId: inserted.id,
-    synced: true,
+    hikeId: hike.id,
+    synced: !verificationError && !!row,
     gpsVerified: Boolean(row?.gps_verified),
     routeCoveragePct: Number(row?.route_coverage_pct ?? 0),
     summitReached: Boolean(row?.summit_reached),
@@ -332,8 +362,11 @@ export async function uploadImageToBucket(
 ): Promise<string | null> {
   if (!supabase) return null;
   try {
-    const res = await fetch(localUri);
-    const arrayBuffer = await res.arrayBuffer();
+    const arrayBuffer = localUri.startsWith("data:")
+      ? Uint8Array.from(atob(localUri.slice(localUri.indexOf(",") + 1)), (c) =>
+          c.charCodeAt(0),
+        ).buffer
+      : await (await fetch(localUri)).arrayBuffer();
     const path = `${userId}/${Date.now()}-${Math.random().toString(36).slice(2, 8)}.jpg`;
     const { error } = await supabase.storage
       .from(bucket)
@@ -371,6 +404,10 @@ export interface RockIdentifyResponse {
 }
 
 export async function identifyRockWithAi(input: {
+  captureId: string;
+  capturedAt: number;
+  userId: string;
+  live: boolean;
   photoBase64: string;
   mimeType?: string;
   secondaryPhotoBase64?: string | null;
@@ -385,6 +422,14 @@ export async function identifyRockWithAi(input: {
   try {
     const { data, error } = await supabase.functions.invoke("identify-rock", {
       body: {
+        ...(castleEnabled
+          ? {
+              capture_id: input.captureId,
+              captured_at: input.capturedAt,
+              live_hike: input.live,
+              owner_id: input.userId,
+            }
+          : {}),
         photo_base64: input.photoBase64,
         mime_type: input.mimeType || "image/jpeg",
         ...(input.secondaryPhotoBase64
@@ -434,7 +479,9 @@ export async function identifyRockWithAi(input: {
         error: serverErr || errObj.message || "AI Rock Scanner unavailable",
         detail: detail || undefined,
         gemini_status: serverStatus,
-        isOffline: isFetchFailure,
+        isOffline:
+          isFetchFailure ||
+          (serverStatus === 503 && serverErr.startsWith("Cannot verify scan")),
       };
     }
     return (data ?? {}) as RockIdentifyResponse;
@@ -448,6 +495,8 @@ export async function identifyRockWithAi(input: {
 }
 
 export async function saveRockSpecimen(input: {
+  captureId: string;
+  capturedAt: number;
   userId: string;
   trailId: string | null;
   parkId?: string | null;
@@ -467,12 +516,24 @@ export async function saveRockSpecimen(input: {
   notes?: string;
 }): Promise<RockSpecimen | null> {
   if (!supabase) return null;
+  const existing = async () =>
+    (
+      await supabase!
+        .from("real_rock_collection")
+        .select("*")
+        .eq("user_id", input.userId)
+        .eq("id", input.captureId)
+        .maybeSingle()
+    ).data as RockSpecimen | null;
+  const previous = await existing();
+  if (previous) return previous;
   let photoUrl: string | null = null;
   if (input.photoUri) {
     photoUrl = input.photoUri.startsWith("http")
       ? input.photoUri
       : await uploadImageToBucket("rock-photos", input.userId, input.photoUri);
   }
+  if (input.photoUri && !photoUrl) return null;
   const fuzzed =
     input.lat != null && input.lng != null
       ? `${Math.abs(input.lat).toFixed(2)}° ${input.lat >= 0 ? "N" : "S"}, ${Math.abs(input.lng).toFixed(2)}° ${input.lng >= 0 ? "E" : "W"}`
@@ -481,6 +542,8 @@ export async function saveRockSpecimen(input: {
   const { data, error } = await supabase
     .from("real_rock_collection")
     .insert({
+      id: input.captureId,
+      observed_at: new Date(input.capturedAt).toISOString(),
       user_id: input.userId,
       trail_id: input.trailId,
       hike_id: input.hikeId ?? null,
@@ -503,6 +566,7 @@ export async function saveRockSpecimen(input: {
     .select("*")
     .single();
 
+  if (error?.code === "23505") return existing();
   if (error || !data) return null;
 
   // Post milestone to Activity Feed (respecting user's opt-in Park Pulse visibility)
@@ -561,29 +625,40 @@ export async function deleteRockSpecimen(rockId: string): Promise<void> {
 }
 
 // Offline rock photo queue (saves locally when no cell service, auto-scans when online)
-export async function listOfflineRockQueue(): Promise<OfflineRockQueueItem[]> {
-  try {
-    const raw = await AsyncStorage.getItem(OFFLINE_ROCK_QUEUE_KEY);
-    return raw ? (JSON.parse(raw) as OfflineRockQueueItem[]) : [];
-  } catch {
-    return [];
-  }
+// Only reveal and send records created under the current authenticated account.
+// v1 entries lack any owner. Leave those bytes in place for explicit recovery.
+const rockKey = (uid: string) => OFFLINE_ROCK_QUEUE_KEY + ":" + uid;
+export async function listOfflineRockQueue(
+  uid?: string,
+): Promise<OfflineRockQueueItem[]> {
+  if (!uid) return [];
+  const raw = await AsyncStorage.getItem(rockKey(uid));
+  return raw
+    ? (JSON.parse(raw) as OfflineRockQueueItem[]).filter(
+        (r) => r.userId === uid,
+      )
+    : [];
 }
-
-export async function enqueueOfflineRockScan(item: OfflineRockQueueItem): Promise<void> {
-  const existing = await listOfflineRockQueue();
-  await AsyncStorage.setItem(
-    OFFLINE_ROCK_QUEUE_KEY,
-    JSON.stringify([item, ...existing]),
-  );
+let pendingWrites = Promise.resolve();
+function editQueue(
+  uid: string,
+  edit: (entries: OfflineRockQueueItem[]) => OfflineRockQueueItem[],
+) {
+  const write = pendingWrites.then(async () => {
+    const entries = await listOfflineRockQueue(uid);
+    await AsyncStorage.setItem(rockKey(uid), JSON.stringify(edit(entries)));
+  });
+  pendingWrites = write.catch(() => {});
+  return write;
 }
-
-export async function removeOfflineRockScan(localId: string): Promise<void> {
-  const existing = await listOfflineRockQueue();
-  await AsyncStorage.setItem(
-    OFFLINE_ROCK_QUEUE_KEY,
-    JSON.stringify(existing.filter((x) => x.localId !== localId)),
-  );
+export function enqueueOfflineRockScan(item: OfflineRockQueueItem) {
+  return editQueue(item.userId, (rows) => [
+    item,
+    ...rows.filter((x) => x.localId !== item.localId),
+  ]);
+}
+export function removeOfflineRockScan(uid: string, id: string) {
+  return editQueue(uid, (rows) => rows.filter((x) => x.localId !== id));
 }
 
 // ---------- SOCIAL: PROFILES, FRIENDS, REAL-TIME MESSAGES & PUSH ----------

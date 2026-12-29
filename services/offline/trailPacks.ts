@@ -43,6 +43,7 @@ export interface OfflineTrailPack {
 }
 
 export interface QueuedHike {
+  userId: string;
   localId: string;
   trailId: string | null;
   isCustom?: boolean;
@@ -294,7 +295,7 @@ export async function syncAndVerifyHike(
   const {
     data: { user },
   } = await supabase.auth.getUser();
-  if (!user) {
+  if (!user || user.id !== hike.userId) {
     return {
       gpsVerified: false,
       routeCoveragePct: 0,
@@ -305,6 +306,7 @@ export async function syncAndVerifyHike(
   }
 
   const res = await saveAndVerifyHike({
+    id: hike.localId,
     userId: user.id,
     trailId: hike.trailId,
     isCustom: Boolean(hike.isCustom),
@@ -324,12 +326,21 @@ export async function syncAndVerifyHike(
   return res;
 }
 
-export async function syncAllPendingHikes(): Promise<{
+export async function pendingFor(uid: string) {
+  return (await listPendingHikes()).filter((row) => {
+    try {
+      return JSON.parse(row.payloadJson).userId === uid;
+    } catch {
+      return false;
+    }
+  });
+}
+export async function syncAllPendingHikes(uid: string): Promise<{
   syncedCount: number;
   verifiedCount: number;
   remainingCount: number;
 }> {
-  const pending = await listPendingHikes();
+  const pending = await pendingFor(uid);
   let syncedCount = 0;
   let verifiedCount = 0;
   for (const row of pending) {
@@ -344,6 +355,6 @@ export async function syncAllPendingHikes(): Promise<{
       // keep queued for next online window
     }
   }
-  const after = await listPendingHikes();
+  const after = await pendingFor(uid);
   return { syncedCount, verifiedCount, remainingCount: after.length };
 }

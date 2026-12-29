@@ -19,6 +19,8 @@ import ChevronRight from "lucide-react-native/icons/chevron-right";
 import X from "lucide-react-native/icons/x";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 
+import { Castle as KingdomScreen } from "../stronghold/Castle";
+import { castleEnabled } from "../stronghold/api";
 import { RocksScreen, Sample, lock } from "./Rocks";
 import { CampfireHubScreen } from "./Campfire";
 import { Hub, Meter, Avatar, Props, Seal, HeaderImage, stamp } from "../components/Hub";
@@ -659,6 +661,13 @@ function ProfileScreen(p: Props) {
 
       <GoldenTerritory />
 
+      {castleEnabled && (
+        <Button
+          name="Visit Stronghold"
+          color={gold}
+          on={() => p.navigate?.("Castle")}
+        />
+      )}
       <Text style={s.sub}>Trophy Case Highlights</Text>
       {rocks.length ? (
         <View style={[s.row, { alignItems: "stretch" }]}>
@@ -1050,7 +1059,13 @@ export const destinations = [
   { name: "Campfire", Icon: Flame, Screen: CampfireHubScreen, x: 59, y: 69 },
   { name: "Rocks", Icon: Gem, Screen: RocksScreen, x: 74, y: 54.5 },
   { name: "Trails", Icon: Flag, Screen: TrailsScreen, x: 31, y: 21.5 },
-  { name: "Castle", Icon: Castle, Screen: CastlePreviewScreen, x: 72, y: 32.5 },
+  {
+    name: "Castle",
+    Icon: Castle,
+    Screen: castleEnabled ? KingdomScreen : CastlePreviewScreen,
+    x: 72,
+    y: 32.5,
+  },
   { name: "Profile", Icon: UserRound, Screen: ProfileScreen, x: 0, y: 0 },
 ] as const;
 

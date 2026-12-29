@@ -101,7 +101,12 @@ const DEFAULT_PARKS: ParkCluster[] = [
 const StoreContext = createContext<TrailclaimStoreValue | null>(null);
 
 export function FieldJournal({ children }: { children: ReactNode }) {
-  const { user, profile, updateProfile } = useAuth();
+  const { user } = useAuth();
+  return <OwnerJournal key={user?.id ?? "guest"}>{children}</OwnerJournal>;
+}
+function OwnerJournal({ children }: { children: ReactNode }) {
+  const { user, profile, updateProfile, syncing } = useAuth();
+  const ownerKey = CACHE_KEY + ":" + (user?.id ?? "guest");
   const [parks, setParks] = useState<ParkCluster[]>(DEFAULT_PARKS);
   const [signatureTrails, setSignatureTrails] = useState<Trail[]>([]);
   const [hikes, setHikes] = useState<HikeRecord[]>([]);
@@ -120,7 +125,7 @@ export function FieldJournal({ children }: { children: ReactNode }) {
 
   // Load offline snapshot immediately on cold boot
   useEffect(() => {
-    void AsyncStorage.getItem(CACHE_KEY)
+    void AsyncStorage.getItem(ownerKey)
       .then((raw) => {
         if (!raw) return;
         const c = JSON.parse(raw) as Partial<CachedState>;
@@ -179,7 +184,7 @@ export function FieldJournal({ children }: { children: ReactNode }) {
     setUnreadCount(unread);
 
     void AsyncStorage.setItem(
-      CACHE_KEY,
+      ownerKey,
       JSON.stringify({
         parks: parkRows.length ? parkRows : parks,
         signatureTrails: sigRows.length ? sigRows : signatureTrails,
@@ -191,8 +196,8 @@ export function FieldJournal({ children }: { children: ReactNode }) {
   }, [user]);
 
   useEffect(() => {
-    void refreshAll();
-  }, [refreshAll]);
+    if (!syncing) void refreshAll();
+  }, [refreshAll, syncing]);
 
   // Real-time subscription for incoming DMs & friend requests -> updates Home unread badge live!
   useEffect(() => {
