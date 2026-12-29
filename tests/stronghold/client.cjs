@@ -83,7 +83,8 @@ function fake() {
     signal: (k) => (status = k),
   }
   return {
-    session: (id = owner) => createSession(id, ports),
+    session: (id = owner, overrides = {}) => createSession(id, { ...ports, ...overrides }),
+    push: ports.push,
     server: () => server,
     offline: (v) => (offline = v),
     status: () => status,
@@ -91,6 +92,41 @@ function fake() {
     stored: () => stored,
   }
 }
+test('a quick return from Rocks waits for both the in-flight and final Castle saves', async () => {
+  const api = fake()
+  const waiting = Promise.withResolvers()
+  const release = Promise.withResolvers()
+  const first = api.session(owner, {
+    push: async (...args) => {
+      waiting.resolve()
+      await release.promise
+      return api.push(...args)
+    },
+  })
+  await first.load()
+  const state = fresh()
+  reconcile(state, book, now)
+  await first.save(JSON.stringify(state))
+  const writing = first.flush()
+  await waiting.promise
+  const closing = first.close()
+  // React unmounts the parent just before the child submits its last snapshot.
+  state.home.name = 'After building'
+  const finalSave = first.save(JSON.stringify(state))
+  const next = api.session()
+  const opening = next.load()
+  await finalSave
+  assert.equal(api.stored().state.home.name, 'After building')
+  release.resolve()
+  await Promise.all([closing, writing])
+  const restored = await opening
+  assert.equal(restored.state.home.name, 'After building')
+  assert.equal(restored.revision, 2)
+  assert.equal(restored.pending, null)
+  assert.equal(reconcile(restored.state, book, now), 0)
+  assert.equal(restored.state.journal.ore[0], 250)
+  assert.equal(api.status(), 'Saved')
+})
 test('offline edits survive restart and one lost acknowledgement', async () => {
   const api = fake(),
     s = api.session()

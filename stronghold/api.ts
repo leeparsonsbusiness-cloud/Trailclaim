@@ -8,9 +8,15 @@ export const saveKey = (uid: string) => 'trailclaim:stronghold:cloud:v1:' + uid
 
 async function rpc<T>(uid: string, name: string, args: Record<string, unknown> = {}): Promise<T> {
   if (!supabase) throw Error('Not configured')
-  const { data, error } = await supabase.rpc(name, { p_owner: uid, ...args })
-  if (error || !data) throw Error('Stronghold unavailable')
-  return data as T
+  const controller = new AbortController()
+  const timer = setTimeout(() => controller.abort(), 15000)
+  try {
+    const { data, error } = await supabase.rpc(name, { p_owner: uid, ...args }).abortSignal(controller.signal)
+    if (error || !data) throw Error('Stronghold unavailable')
+    return data as T
+  } finally {
+    clearTimeout(timer)
+  }
 }
 export async function openCastle(uid: string) {
   const data = await rpc<Cloud>(uid, 'stronghold_open')

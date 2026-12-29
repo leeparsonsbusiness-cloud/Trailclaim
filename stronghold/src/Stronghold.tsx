@@ -185,9 +185,10 @@ function Game({
   function save() {
     if (!ref.current) return
     const data = JSON.stringify(ref.current)
-    queue.current = queue.current
-      .then(() => (bridge ? bridge.write(data) : Storage.setItem(key!, data)))
-      .catch(() => warn(true))
+    // The account bridge owns its disk queue. Hand it the unmount snapshot
+    // synchronously so the next Castle screen waits for that save.
+    if (bridge) void bridge.write(data).catch(() => warn(true))
+    else queue.current = queue.current.then(() => Storage.setItem(key!, data)).catch(() => warn(true))
     onChange?.({ fort: JSON.parse(JSON.stringify(ref.current.home)), trophies: ref.current.cups })
   }
   const requestSync = useRef<() => void>(() => {})

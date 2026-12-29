@@ -26,12 +26,28 @@ function unpack(server: Cloud): Copy {
   const { state, token, revision, ...book } = server
   return { owner: book.owner, revision, state, book, pending: null, inFlight: null }
 }
+// A screen can disappear while its last save is still on the network.
+// Only order opens and closes for this account on this device. Edits can
+// still reach disk immediately, even when a network request is slow.
+const transitions = new Map<string, Promise<void>>()
+function transition<T>(owner: string, action: () => Promise<T>): Promise<T> {
+  const result = (transitions.get(owner) ?? Promise.resolve()).then(action)
+  const done = result.then(
+    () => {},
+    () => {},
+  )
+  transitions.set(owner, done)
+  void done.then(() => {
+    if (transitions.get(owner) === done) transitions.delete(owner)
+  })
+  return result
+}
 // A durable latest-state outbox. Serialize local writes independently of the
 // network, retain in-flight identity across restarts and detect remote edits.
 export function createSession(owner: string, port: Ports) {
   let local: Copy,
     disk = Promise.resolve(),
-    busy = false,
+    syncing: Promise<void> | undefined,
     conflict = false
   let timer: ReturnType<typeof setTimeout> | undefined
   const check = (copy: Copy) => {
@@ -77,9 +93,18 @@ export function createSession(owner: string, port: Ports) {
     if (local.pending) void flush()
     return local
   }
-  async function flush() {
-    if (!local?.pending || !local.state || busy || conflict) return
-    busy = true
+  function flush(): Promise<void> {
+    if (syncing) return syncing
+    if (!local?.pending || !local.state || conflict) return Promise.resolve()
+    const token = local.pending
+    syncing = pushLatest().then(() => {
+      syncing = undefined
+      if (local.pending && local.pending !== token) return flush()
+    })
+    return syncing
+  }
+  async function pushLatest() {
+    if (!local.pending || !local.state) return
     const token = local.pending,
       state = local.state
     port.signal('Saving…')
@@ -107,9 +132,6 @@ export function createSession(owner: string, port: Ports) {
       port.signal(local.pending ? 'Saving…' : 'Saved')
     } catch {
       port.signal('Offline')
-    } finally {
-      busy = false
-      if (local.pending && local.pending !== token && !conflict) void flush()
     }
   }
   async function save(raw: string) {
@@ -143,5 +165,18 @@ export function createSession(owner: string, port: Ports) {
     if (!useCloud) await flush()
     return local
   }
-  return { load, save, flush, resolve }
+  function close() {
+    return transition(owner, async () => {
+      await disk.catch(() => {})
+      clearTimeout(timer)
+      await flush()
+    })
+  }
+  return {
+    load: () => transition(owner, load),
+    save,
+    flush,
+    close,
+    resolve: (useCloud: boolean) => transition(owner, () => resolve(useCloud)),
+  }
 }

@@ -51,7 +51,7 @@ function Kingdom({ uid, name, navigate, back }: Props & { uid: string; name: str
     return () => {
       valid = false
       sub.remove()
-      void session.flush()
+      void session.close()
     }
   }, [session, version])
   const retry = () => {
