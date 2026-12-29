@@ -17,6 +17,7 @@ import {
   regions,
   rival,
   structures,
+  territory,
   troops,
 } from './catalog'
 
@@ -171,6 +172,8 @@ export function tick(s: Save, now: number, solo = true) {
   s.last = now
   for (const b of s.home.buildings)
     if (b.finish && b.finish <= now) {
+      b.completedAt = b.finish
+      delete b.startedAt
       delete b.finish
       b.level++
       if (b.kind === 'keep') expand(s, b.level)
@@ -183,7 +186,7 @@ export function tick(s: Save, now: number, solo = true) {
   }
 }
 export function expand(s: Save, level: number) {
-  const size = 12 + 4 * (level - 1)
+  const size = territory(level)
   const shift = (size - (s.home.size || 12)) / 2
   if (shift <= 0) return
   s.home.size = size
@@ -274,7 +277,10 @@ export function place(s: Save, kind: Kind, t: Tile, id?: number) {
   else if (!spend(s, price(s, kind))) return false
   award(s.journal, 'build', s.last)
   logMilestone(s.journal, structures[kind][0] + ' built', s.last)
-  s.home.buildings.push(build(1 + Math.max(...s.home.buildings.map((b) => b.id)), kind, t.x, t.y))
+  s.home.buildings.push({
+    ...build(1 + Math.max(...s.home.buildings.map((b) => b.id)), kind, t.x, t.y),
+    completedAt: s.last,
+  })
   return true
 }
 export function skipIntro(s: Save) {
@@ -308,6 +314,7 @@ export function upgrade(s: Save, b: Building, now: number) {
     !spend(s, price(s, b.kind, taskCost(b)))
   )
     return false
+  b.startedAt = now
   b.finish = now + duration(b, s) * 1000
   return true
 }

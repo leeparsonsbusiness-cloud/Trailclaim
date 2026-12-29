@@ -1,6 +1,6 @@
 import { useSafeAreaFrame } from 'react-native-safe-area-context'
-import { useRef, useState } from 'react'
-import { View, GestureResponderEvent, Platform } from 'react-native'
+import { useRef, useState, useEffect } from 'react'
+import { View, GestureResponderEvent, Platform, AccessibilityInfo } from 'react-native'
 import { Plus, Minus, LocateFixed, RotateCw } from 'lucide-react-native'
 import { Fort, Tile, Building } from './catalog'
 import { HZ, Battle } from './battle'
@@ -9,7 +9,9 @@ import { Round, fill, cream } from './ui'
 import Paint from './Paint'
 
 type Props = {
+  paused?: boolean
   efficient?: boolean
+  reduceMotion?: boolean
   onTree?: () => void
   onCollect?: (i: number) => void
   journal?: Field['journal']
@@ -38,7 +40,23 @@ export default function Board(props: Props) {
   const info = useRef({ last: 0, accum: 0, finished: false })
   const touch = useRef({ x: 0, y: 0, dist: 0, cam: baseCam(), pan: false, drag: false })
   const [zoomed, setZoomed] = useState(cam.current.z !== 1)
-  const field: Field = { ...props, w, h, cam: cam.current, time: 0, frac: 0 }
+  const [systemMotion, setSystemMotion] = useState(false)
+  useEffect(() => {
+    let active = true
+    const onChange = (v: boolean) => {
+      if (active) setSystemMotion(v)
+    }
+    const sub = AccessibilityInfo.addEventListener('reduceMotionChanged', onChange)
+    AccessibilityInfo.isReduceMotionEnabled()
+      .then(onChange)
+      .catch(() => {})
+    return () => {
+      active = false
+      sub?.remove()
+    }
+  }, [])
+  const reduceMotion = !!(systemMotion || props.reduceMotion || props.journal?.reduceMotion)
+  const field: Field = { ...props, reduceMotion, w, h, cam: cam.current, time: 0, frac: 0 }
   const frame = (time: number) => {
     const clock = info.current
     if (battle && !clock.finished) {
@@ -119,8 +137,7 @@ export default function Board(props: Props) {
       const spot = treeTile(props.fort)
       if (spot) {
         const p = point(spot)
-        if (Math.abs(x - p.x) < half && y > p.y - 2.1 * half && y < p.y + 0.25 * half)
-          return props.onTree?.()
+        if (Math.abs(x - p.x) < half && y > p.y - 2.1 * half && y < p.y + 0.25 * half) return props.onTree?.()
       }
     }
     onTap(tile, placing || battle ? undefined : findBuilding(state, x, y))
@@ -130,6 +147,7 @@ export default function Board(props: Props) {
     <View style={{ ...fill, overflow: 'hidden' }}>
       <Paint
         key={props.efficient || props.journal?.efficient ? 'flat' : 'auto'}
+        paused={props.paused}
         frame={frame}
         efficient={props.efficient || props.journal?.efficient}
       />

@@ -6,6 +6,7 @@ import {
   ArrowLeftRight,
   ChevronRight,
   Move,
+  Box,
   Swords,
   Mountain,
   Trees,
@@ -32,6 +33,7 @@ import {
   climates,
   ages,
   structures,
+  territory,
   kinds,
   materials,
   primary,
@@ -79,6 +81,9 @@ import { Welcome } from './Welcome'
 import { reconcile, homecoming } from '../receipts'
 import { StrongholdProps } from './sync'
 import { Placement } from './scene'
+import { construction } from './settlement'
+import Architect from './Architect'
+import { lightAt } from './journey'
 import { Opening, World } from './Atlas'
 import { Raid, Mission } from './Raid'
 import Hub, { Panel } from './Hub'
@@ -113,7 +118,6 @@ const blank: Panel = 'none'
 const defaults = ['Summit Club', 'Fern Patrol', 'Canyon Walkers']
 const icons = [Mountain, Trees, Sun, Flame]
 const basicTroops = troops.slice(0, 5)
-const count = (n: number) => Math.max(0, Math.ceil(n / 1000))
 function Copy({ children }: { children: React.ReactNode }) {
   return (
     <T size={13} style={{ lineHeight: 20 }} c="#d7dfd2">
@@ -236,10 +240,19 @@ function Game({
         s = ref.current
       if (!s) return
       const length = s.log.length
+      const completed = s.home.buildings.filter((b) => b.finish && b.finish <= t && t - b.finish < 2000)
       tick(s, t, !exchange)
       setNow(t)
       if (length !== s.log.length) {
         note('Defense recorded. Raid shield active for 12h.')
+        save()
+      } else if (completed.length) {
+        const b = completed[0]
+        note(
+          completed.length > 1
+            ? completed.length + ' upgrades complete'
+            : bname(b) + ' • Level ' + b.level + ' complete',
+        )
         save()
       } else if (++n % 15 === 0) save()
     }, 1000)
@@ -320,6 +333,10 @@ function Game({
     if (Platform.OS !== 'android') return
     const sub = BackHandler.addEventListener('hardwareBackPress', () => {
       if (panel === 'starter') return true
+      if (panel === 'model') {
+        open('inspect')
+        return true
+      }
       if (panel !== blank) {
         close()
         return true
@@ -724,6 +741,7 @@ function Game({
     }
   }
   const buildingCost = price(s, building.kind, taskCost(building))
+  const work = construction(building, Date.now())
   const buildingMax = building.kind === 'keep' ? 5 : lv
   const infusable = building.kind !== 'wall' && building.kind !== 'totem'
   const buildOrder = (kind: Kind) => {
@@ -756,6 +774,7 @@ function Game({
         <World home={home} contacts={contacts} back={back} scout={scout} shield={shield} />
       ) : (
         <Hub
+          paused={panel === 'model'}
           testing={testing}
           s={s}
           now={now}
@@ -1018,6 +1037,15 @@ function Game({
             })}
         </Sheet>
       )}
+      {panel === 'model' && (
+        <Architect
+          key={building.level}
+          fort={home}
+          building={building}
+          lighting={lightAt(s.journal.light, now)}
+          back={() => open('inspect')}
+        />
+      )}
       {panel === 'inspect' && (
         <Sheet
           title={bname(building)}
@@ -1031,11 +1059,15 @@ function Game({
               {building.infusion != null && <T c={light}>{perks[building.infusion]}</T>}
               {building.kind === 'keep' && building.level < 5 && (
                 <T c={light} size={13}>
-                  Next • {ages[building.level]} • {n + 4} × {n + 4} territory
+                  Next • {ages[building.level]} • {territory(building.level + 1)} ×{' '}
+                  {territory(building.level + 1)} territory
                 </T>
               )}
             </View>
           </View>
+          <Btn small tone="quiet" icon={<Box size={17} color={light} />} on={() => open('model')}>
+            View 3D model
+          </Btn>
           {['mill', 'quarry'].includes(building.kind) && (
             <Btn on={() => harvest(building.kind === 'mill' ? 1 : 0)}>
               Collect {Math.floor(s.pending[building.kind === 'mill' ? 1 : 0])}
@@ -1058,10 +1090,24 @@ function Game({
               Open {structures[building.kind][0]}
             </Btn>
           )}
-          {building.finish ? (
+          {work ? (
             <LineItem>
               <Clock color={light} size={19} />
-              <T>Upgrading • {count(building.finish - now)}s</T>
+              <View style={{ flex: 1, gap: 7 }}>
+                <T>
+                  {work.phase} • Level {building.level + 1} in {work.seconds}s
+                </T>
+                <View style={{ height: 6, borderRadius: 4, backgroundColor: '#0a231c' }}>
+                  <View
+                    style={{
+                      height: 6,
+                      borderRadius: 4,
+                      width: `${work.progress * 100}%`,
+                      backgroundColor: light,
+                    }}
+                  />
+                </View>
+              </View>
             </LineItem>
           ) : building.level < buildingMax ? (
             <LineItem style={controls}>

@@ -2,7 +2,7 @@
 
 See the [product design and roadmap](DESIGN.md) for the decisions from the nine design interviews, the current build boundary and the next milestones.
 
-The Castle destination is enabled in the **stronghold** EAS profile on the **stronghold-testflight** channel. Existing builds keep their preview. This beta uses the signed-in account, its active park on first open, the current park weather, and a private versioned save. The first sync needs connectivity. The iOS and Android builds use the illustrated SVG renderer. WebGL2 and the battery saver view are available on web.
+The Castle destination is enabled in the **stronghold** EAS profile on the **stronghold-testflight** channel. Existing builds keep their preview. This beta uses the signed-in account, its active park on first open, the current park weather, and a private versioned save. The first sync needs connectivity. The iOS and Android maps use the illustrated SVG renderer. WebGL2 and the battery saver view are available on web. Both platforms include an optional 3D viewer for individual buildings.
 
 ## Check a build
 
@@ -22,6 +22,16 @@ The Castle destination is enabled in the **stronghold** EAS profile on the **str
 - Open a pre-campaign save. Buildings, resources, appearance, receipts and old replays must survive. Reaching an old completed tutorial should go directly to fortification. Switching accounts should show only that hiker’s settlement.
 - For device testing, record a hike, launch Castle, background the app, lock and unlock the phone, and return to Trailclaim. Confirm tracking continued and the back and scanner buttons are reachable with larger text.
 
+## Settlement and device checks
+
+- Tap the Keep badge at the top left and choose a building, then **View 3D model**. Drag across the model, use both turn buttons and preview the next level. Check the HP change and expanded Keep territory. Return to the building and confirm the level and balances stayed the same.
+- Start an upgrade and close the card. Watch the scaffolding, timer and completion, then confirm it finished once. Try resuming midway and after the deadline. A save made before this feature still uses its original finish time.
+- Follow a worker to the quarry or mill. Move a building, add walls and turn the camera. Workers can stop visiting a sealed site. Their cargo is decorative and has no effect on production, bank balances or receipts.
+- Compare **Settings → Kingdom settings → Reduce motion** with the device's motion preference. Both should stop ambient movement. Timers, tapping, manual camera controls and combat remain available. Check battery saver separately.
+- On a physical iPhone, compare responsiveness and thermal load when opening and turning a level 5 Keep, returning to the village and locking the screen during a recorded hike. The native board pauses drawing in the background and during the model view. The hike and save services remain with Trailclaim.
+
+The viewer projects shared building geometry into SVG, using a depth partition computed when the building or its appearance changes. This gives a small, interactive test of 3D on native devices. A full native 3D map and device performance benchmarks remain open.
+
 ## Boundaries
 
 The scanner service attests the primary image digest, proposed names and confidence. The database matches a saved observation under the same authenticated user before granting materials. Unsupported names and confidence below 60 remain collectible. Byte-identical photos pay once per account. This does not detect every visually similar photo. A first recognized discovery earns the normal 100 on a qualifying hike or 25 off trail plus 150. Repeat yields are halved and rounded down.
@@ -32,4 +42,4 @@ The ledger and gross earnings counters are server-owned. Forge spending and solo
 
 ## Verification
 
-Run `npm ci`, `npx tsc --noEmit`, `node --test tests/stronghold/client.cjs tests/stronghold/campaign.cjs` and `node tests/stronghold/postgis.mjs`. The SQL fixture loads PostGIS locally with invented accounts and points. It requires no customer data or keys. The migration expects the current parent database and its public PostGIS extension. The early schema.sql snapshot alone is insufficient. Production rollback of the UI can use a build with the feature flag omitted, leaving saves and receipts intact.
+Run `npm ci`, `npx tsc --noEmit`, `node --test tests/stronghold/*.cjs` and `node tests/stronghold/postgis.mjs`. The SQL fixture loads PostGIS locally with invented accounts and points. It requires no customer data or keys. The migration expects the current parent database and its public PostGIS extension. The early schema.sql snapshot alone is insufficient. Production rollback of the UI can use a build with the feature flag omitted, leaving saves and receipts intact.

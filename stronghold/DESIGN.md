@@ -1,6 +1,6 @@
 # Trailclaim · Stronghold
 
-**Product and game design, first campaign build • December 2026**
+**Product and game design, settlement and campaign build • December 2026**
 
 > Build a mountain kingdom, protect it and let the places you explore shape its history.
 
@@ -14,7 +14,8 @@ Castle is part of Trailclaim. A hiker has one account, profile, Trophy Case, fri
 | Campaign | Caravan raid, two-wave defense, Keep expansion and three home-region targets | Full story, bosses, conquest and additional regions |
 | Combat | Visible guards, two approaches, reinforcements, targeting, volley, reserves and replays | Veterans, heroes, formation control, rescue and retreat |
 | Outdoors | Verified reward receipts, private Museum, crafting, recent supply summary | Revised reward table, extended field journal, provenance and museum rooms |
-| Rendering | Web 3D with illustrated fallback, native illustrated view | Device tests before a native 3D commitment |
+| Settlement | Villagers follow open paths, carry regional goods and tend the tree. Construction has visible phases and supports offline completion. | Additional jobs, interiors and architectural eras |
+| Rendering | Illustrated native map, web 3D, rotatable 3D building previews, lighting, weather, reduced motion and battery saver | Physical device profiling before a full native 3D map |
 | Economy | Solo progression and simulated shop | Server-authoritative competitive resources, billing and entitlements |
 | Social | Trailclaim profile and existing friends, simulated game neighbors in solo mode | Live crews, cooperative sieges and real opponent matching |
 
@@ -177,7 +178,7 @@ Provide strategic, village and empire views. Keep drag, pinch, rotate and recent
 ## Delivery and release checks
 
 1. **Current milestone.** Validate the caravan, replay, wall placement, loss-free defense, Keep upgrade and returning mission on a phone. Try a returning account with existing buildings. Verify that a player knows what to do without external guidance.
-2. **World quality.** Prototype native 3D, motion settings, construction and weather. Benchmark against the current phone experience before committing.
+2. **World quality.** Test the 3D building viewer, motion settings, construction and weather on real devices. Compare frame pacing, memory and battery use with the illustrated village before expanding the prototype.
 3. **Geology and growth.** Simulate revised rates, test offline reconciliation, then add provenance, personalized collections, interiors, architectural eras, layouts and expanded land.
 4. **Campaign and return.** Expand story, tactical controls, heroes, companions, expeditions, lasting history, seasonal variety and accessibility.
 5. **Trust and social play.** Make progression authoritative before trading, competition or paid benefits. Add asynchronous opponents and opt-in crews. Test abuse and privacy boundaries.

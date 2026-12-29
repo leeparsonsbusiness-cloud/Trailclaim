@@ -123,6 +123,7 @@ export const journal = (miles = 0, now = Date.now()) => ({
   roof: 0,
   light: 'Day' as Light,
   efficient: false,
+  reduceMotion: false,
   gold: 150,
   owned: [] as string[],
   xpUntil: 0,
@@ -194,9 +195,7 @@ export function register(s: Save, event: Specimen, now: number) {
   const prev = j.exhibits.find((v) => v.id === event.id)
   if (
     prev &&
-    (prev.eligibility !== 'pending' ||
-      event.eligibility === 'pending' ||
-      event.captureId !== prev.captureId)
+    (prev.eligibility !== 'pending' || event.eligibility === 'pending' || event.captureId !== prev.captureId)
   )
     return
   const { id, at, region, rockName, onHike, captureId, eligibility } = event

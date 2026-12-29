@@ -1,10 +1,13 @@
 import { ReactElement, useState, useEffect, useRef } from 'react'
+import { AppState } from 'react-native'
 import Svg, { Line, Image, Ellipse, Text, Polygon } from 'react-native-svg'
 import { Field, Draw, draw } from './scene'
 export default function Paint({
   frame,
+  paused,
   efficient,
 }: {
+  paused?: boolean
   efficient?: boolean
   frame: (t: number) => Field
 }) {
@@ -12,6 +15,7 @@ export default function Paint({
   latest.current = frame
   const [elements, paint] = useState<ReactElement[]>([])
   useEffect(() => {
+    if (paused) return
     let id = 0,
       last = 0
     function render(t: number) {
@@ -79,9 +83,16 @@ export default function Paint({
       paint(out)
       id = requestAnimationFrame(render)
     }
-    id = requestAnimationFrame(render)
-    return () => cancelAnimationFrame(id)
-  }, [efficient])
+    if (!AppState.currentState || AppState.currentState === 'active') id = requestAnimationFrame(render)
+    const listener = AppState.addEventListener('change', (status) => {
+      cancelAnimationFrame(id)
+      if (status === 'active') id = requestAnimationFrame(render)
+    })
+    return () => {
+      listener.remove()
+      cancelAnimationFrame(id)
+    }
+  }, [efficient, paused])
   return (
     <Svg width="100%" height="100%" pointerEvents="none">
       {elements}

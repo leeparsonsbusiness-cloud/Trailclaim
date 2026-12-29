@@ -123,18 +123,7 @@ type Props = {
   close: () => void
   raid: () => void
 }
-export default function Lodge({
-  bridge,
-  s,
-  open,
-  panel,
-  now,
-  update,
-  note,
-  testing,
-  close,
-  raid,
-}: Props) {
+export default function Lodge({ bridge, s, open, panel, now, update, note, testing, close, raid }: Props) {
   const j = s.journal
   const [spec, show] = useState(''),
     [stone, pick] = useState(0),
@@ -223,8 +212,7 @@ export default function Lodge({
   ]
   const busy = s.tutorial > 0
   const timer = (at: number) => Math.ceil((at - now) / 60000) + ' min'
-  const goBack = () =>
-    panel === 'specimen' ? open('museum') : panel === 'lodge' ? close() : open('lodge')
+  const goBack = () => (panel === 'specimen' ? open('museum') : panel === 'lodge' ? close() : open('lodge'))
   const unlock = (v: number) => {
     const keep = s.home.buildings[0]
     delete keep.finish
@@ -329,9 +317,7 @@ export default function Lodge({
           <LineItem on={() => queue(!offline)}>
             <Name
               name="Simulate offline"
-              detail={
-                offline ? 'Queue this scan until you sync it.' : 'Verify immediately in this demo.'
-              }
+              detail={offline ? 'Queue this scan until you sync it.' : 'Verify immediately in this demo.'}
             />
             <Kicker>{offline ? 'ON' : 'OFF'}</Kicker>
           </LineItem>
@@ -363,9 +349,7 @@ export default function Lodge({
             <Copy>
               {lands[last.region].name} • {new Date(last.at).toLocaleDateString()}
             </Copy>
-            <Kicker>
-              {last.eligibility === 'pending' ? 'WAITING FOR SYNC' : 'SAVED TO THE MUSEUM'}
-            </Kicker>
+            <Kicker>{last.eligibility === 'pending' ? 'WAITING FOR SYNC' : 'SAVED TO THE MUSEUM'}</Kicker>
           </View>
           <LineItem>
             <View style={{ gap: 6, flex: 1 }}>
@@ -537,9 +521,7 @@ export default function Lodge({
             ))}
           </View>
           <Progress max={j.goal} value={j.miles} />
-          <Copy>
-            {j.miles >= j.goal ? 'Goal reached!' : (j.goal - j.miles).toFixed(1) + ' miles to go'}
-          </Copy>
+          <Copy>{j.miles >= j.goal ? 'Goal reached!' : (j.goal - j.miles).toFixed(1) + ' miles to go'}</Copy>
           <Btn on={() => open('hike')}>Trail activity</Btn>
         </>
       )}
@@ -829,8 +811,8 @@ export default function Lodge({
         <>
           <Kicker>PLAY STYLE</Kicker>
           <Copy>
-            Adventure protects your stores. Conquest allows incoming raids, with a 15% loss cap on
-            uncollected stock and a 12-hour shield.
+            Adventure protects your stores. Conquest allows incoming raids, with a 15% loss cap on uncollected
+            stock and a 12-hour shield.
           </Copy>
           <View style={row}>
             {(['Adventure', 'Conquest'] as const).map((mode) => (
@@ -874,6 +856,18 @@ export default function Lodge({
             <Name name="Battery saver" detail="Use illustrated terrain and fewer frames." />
             <T>{j.efficient ? 'On' : 'Off'}</T>
           </LineItem>
+          <LineItem
+            on={() => {
+              j.reduceMotion = !j.reduceMotion
+              update()
+            }}
+          >
+            <Name
+              name="Reduce motion"
+              detail="Pause village and weather effects. Battles and timers keep running."
+            />
+            <T>{j.reduceMotion ? 'On' : 'System'}</T>
+          </LineItem>
           <Btn tone="quiet" on={() => open('weather')}>
             Weather
           </Btn>
@@ -892,9 +886,7 @@ export default function Lodge({
             <Btn
               small
               disabled={!j.layout.length || busy}
-              on={() =>
-                retrace(s) ? closeWith('Layout restored') : note('Clear overlapping tiles first')
-              }
+              on={() => (retrace(s) ? closeWith('Layout restored') : note('Clear overlapping tiles first'))}
             >
               Restore
             </Btn>

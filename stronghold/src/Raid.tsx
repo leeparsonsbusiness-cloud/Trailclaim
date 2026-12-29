@@ -215,6 +215,7 @@ export function Raid({
     <View style={fill}>
       <Board
         efficient={s.journal.efficient}
+        reduceMotion={s.journal.reduceMotion}
         fort={fort}
         top={inset.top + (small ? 48 : 88)}
         bottom={bottom + inset.bottom}

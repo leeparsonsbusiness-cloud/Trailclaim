@@ -123,6 +123,8 @@ export type Building = Tile & {
   level: number
   infusion?: number
   finish?: number
+  startedAt?: number
+  completedAt?: number
 }
 export type Fort = {
   settlement?: string
@@ -158,6 +160,7 @@ export const build = (id: number, kind: Kind, x: number, y: number, level = 1): 
 })
 export const keepLevel = (f: Fort) => f.buildings.find((b) => b.kind === 'keep')!.level
 export const border = (_level: number) => 0
+export const territory = (level: number) => 12 + 4 * (level - 1)
 export const side = (f: Fort) => f.size || 12
 export const free = (f: Fort, t: Tile, id = -1) => {
   const edge = border(keepLevel(f))

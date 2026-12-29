@@ -48,6 +48,7 @@ export type Panel =
   | 'bank'
   | 'build'
   | 'inspect'
+  | 'model'
   | 'infuse'
   | 'train'
   | 'trade'
@@ -67,6 +68,7 @@ export type Panel =
   | 'edit'
   | 'none'
 export type HubProps = {
+  paused: boolean
   testing: boolean
   s: Save
   open: (p: Panel) => void
@@ -82,6 +84,7 @@ export type HubProps = {
   now: number
 }
 export default function Hub({
+  paused,
   testing,
   s,
   open,
@@ -142,6 +145,7 @@ export default function Hub({
   return (
     <View style={fill}>
       <Board
+        paused={paused}
         onTree={() => open('tree')}
         onCollect={collect}
         fort={s.home}

@@ -66,7 +66,7 @@ function painter(ctx: CanvasRenderingContext2D): Draw {
     },
   }
 }
-type Props = { frame: (t: number) => Field; efficient?: boolean }
+type Props = { paused?: boolean; frame: (t: number) => Field; efficient?: boolean }
 const style: React.CSSProperties = {
   position: 'absolute',
   inset: 0,
@@ -90,11 +90,12 @@ function overlay(el: HTMLCanvasElement) {
     draw(d, f, three)
   }
 }
-function Flat({ frame, efficient }: Props) {
+function Flat({ frame, efficient, paused }: Props) {
   const canvas = useRef<HTMLCanvasElement>(null),
     latest = useRef(frame)
   latest.current = frame
   useEffect(() => {
+    if (paused) return
     const draw = overlay(canvas.current!)
     let raf = 0,
       last = 0
@@ -107,7 +108,7 @@ function Flat({ frame, efficient }: Props) {
     }
     raf = requestAnimationFrame(render)
     return () => cancelAnimationFrame(raf)
-  }, [efficient])
+  }, [efficient, paused])
   return <canvas aria-label="Illustrated kingdom" ref={canvas} style={style} />
 }
 function Stage({
@@ -182,6 +183,7 @@ export default function Paint(props: Props) {
   return (
     <SafeScene fallback={flat}>
       <Canvas
+        frameloop={props.paused ? 'never' : 'always'}
         orthographic
         flat
         dpr={[1, 1.65]}

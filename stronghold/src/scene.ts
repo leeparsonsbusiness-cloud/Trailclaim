@@ -1,9 +1,11 @@
 import { Fort, Building, Tile, free, lands, primary, Kind } from './catalog'
+import { jobSite, village } from './village'
+export { treeTile } from './settlement'
 import { banners } from './campaign'
 import { Battle, Block, ring } from './battle'
-import { sprite, units, terrain, portrait, items, crew } from './art'
+import { sprite, units, terrain, portrait, items } from './art'
 
-import { type Journal, lightAt, treeStage } from './journey'
+import { type Journal, lightAt } from './journey'
 import { type Camera, clamp, project } from './projection'
 export { type Camera, baseCam, clamp, project } from './projection'
 export type Placement = { kind: Kind; id?: number; tile: Tile }
@@ -20,6 +22,8 @@ export type Field = {
   pending?: number[]
   guide?: number
   aim?: boolean
+  reduceMotion?: boolean
+  efficient?: boolean
   frac: number
   time: number
 }
@@ -29,13 +33,6 @@ export type Draw = {
   poly: (p: number[], fill: string, stroke?: string, sw?: number) => void
   line: (x: number, y: number, u: number, v: number, color: string, sw: number) => void
   label: (x: number, y: number, text: string, size: number, color: string) => void
-}
-export function treeTile(f: Fort) {
-  const n = f.size || 12
-  for (let i = 0; i < n * n; i++) {
-    const t = { x: (n / 2 + 3 + i) % n, y: (n / 2 + 1 + Math.floor(i / n)) % n }
-    if (f.buildings.every((b) => Math.hypot(b.x - t.x, b.y - t.y) > 1.5)) return t
-  }
 }
 export function size(b: Building, half: number) {
   return half * (b.kind === 'keep' ? 3.95 : b.kind === 'wall' ? 1.86 : b.kind === 'watch' ? 2.64 : 2.87)
@@ -66,7 +63,10 @@ export function draw(d: Draw, f: Field, three = false) {
       Array.from({ length: n * n }, (_, i) => ({ x: i % n, y: Math.floor(i / n) })),
     )
   const cells = grids.get(n)!
-  const { w, h, fort, battle: b, placing, frac, time } = f
+  const { w, h, fort, battle: b, placing, frac } = f
+  const now = Date.now()
+  const time = f.reduceMotion ? 0 : f.time
+  const quiet = f.efficient || f.journal?.efficient
   const { point, cx, cy, half: a, rise: r } = project(f)
   const condition = fort.weather.condition
   if (!three) {
@@ -90,10 +90,10 @@ export function draw(d: Draw, f: Field, three = false) {
         condition === 'snow' ? '#e6f5ff61' : condition === 'rain' ? '#1028484a' : '#b4e7e83d',
       )
   }
-  const light = lightAt(f.journal?.light || 'Day', Date.now())
+  const light = lightAt(f.journal?.light || 'Day', now)
   const diamond = (x: number, y: number, c: string, s?: string, l = 1) =>
     d.poly([x - a, y, x, y - r, x + a, y, x, y + r], c, s, l)
-  if (placing || b || (!three && n <= 16))
+  if (placing || b)
     for (const cell of cells) {
       const { x, y } = point(cell),
         outer = ring(cell, n)
@@ -134,7 +134,8 @@ export function draw(d: Draw, f: Field, three = false) {
   // Narrow gravel paths lead to the Keep. Shadows and tracks stay attached
   // to the world when the player changes the camera or relocates a building.
   const keep = point(fort.buildings.find((b) => b.kind === 'keep')!)
-  if (!three)
+  const drawUntil = !b && !placing && f.journal ? village(d, f, three) : undefined
+  if (!three && !drawUntil)
     for (const block of list) {
       if (block.kind === 'keep' || block.kind === 'wall' || block.id === placing?.id) continue
       const p = point(block),
@@ -152,6 +153,7 @@ export function draw(d: Draw, f: Field, three = false) {
     const { x, y } = point(block),
       s = size(block, a),
       kind = block.kind
+    drawUntil?.(y)
     if ('life' in block && block.life <= 0) {
       d.oval(x, y, a * 0.73, r * 0.62, '#57361b8a')
       d.image(items[0], x, y - a * 0.19, a, a * 0.72, 0.7)
@@ -201,7 +203,7 @@ export function draw(d: Draw, f: Field, three = false) {
       d.oval(x, y - 0.62 * s, s * 0.24, s * 0.055, '#eff7ffea')
       d.oval(x - s * 0.21, y - 0.36 * s, s * 0.145, s * 0.038, '#f4f8fbe8')
     }
-    if (!b && !placing && ['keep', 'mill', 'hall', 'brazier'].includes(kind)) {
+    if (!b && !placing && !quiet && !f.reduceMotion && ['keep', 'mill', 'hall', 'brazier'].includes(kind)) {
       for (let i = 0; i < 4; i++) {
         const u = (i / 4 + time * 0.00038 + block.id) % 1
         const p = s * (0.015 + 0.035 * u)
@@ -219,12 +221,17 @@ export function draw(d: Draw, f: Field, three = false) {
       if (condition === 'mist' && ['watch', 'catapult', 'brazier', 'bastion', 'obelisk'].includes(kind))
         d.oval(x, y, s * 0.55, s * 0.18, 'transparent', '#cbffffb5', 1)
     }
+    if (!b && !placing) jobSite(d, block, x, y, s, now, !!f.reduceMotion)
     const farm = kind === 'quarry' ? 0 : kind === 'mill' ? 1 : -1
     const amount = farm >= 0 && f.pending ? Math.floor(f.pending[farm]) : 0
     if (!b && !placing && ((amount > 0 && f.pending) || block.finish)) {
       const highlight = f.guide === 2 && farm === 0
       const py = y - s * 0.88 - 8 + (highlight ? Math.sin(time * 0.006) * 4 : 0)
-      const v = block.finish ? Math.ceil((block.finish - Date.now()) / 1000) + 's' : String(amount)
+      const v = block.finish
+        ? block.finish <= now
+          ? 'Done'
+          : Math.ceil((block.finish - now) / 1000) + 's'
+        : String(amount)
       const half = 15 + v.length * 3.5
       d.line(x - half + 9, py, x + half - 9, py, highlight ? '#ffce4b' : '#132e23', 25)
       d.poly([x - 6, py + 10, x + 6, py + 10, x, py + 17], highlight ? '#ffce4b' : '#132e23')
@@ -232,6 +239,7 @@ export function draw(d: Draw, f: Field, three = false) {
       d.label(x + (block.finish ? 0 : 10), py + 1, v, 12, highlight ? '#193022' : '#fff8d9')
     }
   }
+  drawUntil?.(Infinity)
   // The sheet of water is hidden behind the bluff in the two rear views.
   if (three && ((f.cam.turn || 0) === 0 || f.cam.turn === 3)) {
     const vert = Math.sqrt(2 * (a * a - r * r))
@@ -240,33 +248,6 @@ export function draw(d: Draw, f: Field, three = false) {
       const t = ((time * 0.00074 + i * 0.179) % 1) * 3.8
       d.line(p.x, p.y + t * vert, p.x, p.y + (t + 0.23) * vert, '#ecffff95', Math.max(1, a * 0.055))
     }
-  }
-  if (!b && !placing && f.journal) {
-    const j = f.journal,
-      st = treeStage(j.miles),
-      spot = treeTile(fort)
-    if (spot) {
-      const p = point(spot),
-        width = (2.1 + st * 0.25) * a
-      d.oval(p.x, p.y, width * 0.36, width * 0.12, '#1d432f57', '#fcd37198', 1.3)
-      d.image(crew[st < 2 ? 12 : st < 5 ? 13 : st < 7 ? 14 : 15], p.x, p.y - width * 0.4, width, width)
-    }
-    const routes = fort.buildings.filter((v) => v.kind !== 'wall' && v.kind !== 'keep')
-    const walkers = [j.commander, 4 + j.pet, 8, 9, 10, 11]
-    if (routes.length)
-      walkers.forEach((id, i) => {
-        const leader = i === 1 || i === 0
-        const end = point(routes[(leader ? 0 : i - 1) % routes.length])
-        const phase = time * 0.00064 + (i === 1 ? -0.29 : i * 1.31)
-        const t = 0.5 + Math.sin(phase) * 0.3
-        const lane = leader ? 1 : i % 2
-        const x = keep.x + (end.x - keep.x) * t + (lane ? 0.35 : -0.35) * a
-        const y = keep.y + (end.y - keep.y) * t + a * (lane ? 0.54 : 0.27) + (i === 1 ? a * 0.25 : 0)
-        const width = Math.max(12, a * (i === 0 ? 1.26 : i === 1 ? 0.89 : 0.84))
-        const hop = Math.abs(Math.sin(time * 0.009 + i)) * width * 0.09
-        d.oval(x, y, width * 0.35, width * 0.11, '#241c1259')
-        d.image(crew[id], x, y - width * 0.39 - hop, width, width, 1, (end.x - keep.x) * Math.cos(phase) < 0)
-      })
   }
   if (light !== 'Day') {
     if (!three) d.poly([0, 0, w, 0, w, h, 0, h], light === 'Night' ? '#0c194b82' : '#ea651623')
@@ -379,13 +360,20 @@ export function draw(d: Draw, f: Field, three = false) {
         )
     }
   }
+  if (f.reduceMotion) return
   const count = condition === 'rain' ? 95 : condition === 'mist' ? 10 : 45
-  for (let i = 0; i < count; i++) {
+  for (let i = 0; i < count * (quiet ? 0.28 : 1); i++) {
     const x = ((i * 199.1 + time * (condition === 'mist' ? 0.019 : 0.009)) % (w + 120)) - 60
     const y = (i * 173.8 + time * (condition === 'rain' ? 0.42 : condition === 'snow' ? 0.058 : 0.009)) % h
     if (condition === 'rain') d.line(x, y, x - 4, y + 14, '#d4f3ff70', 1.1)
     else if (condition === 'mist') d.oval(x, y, 120, 16, '#efffff20')
     else if (condition === 'snow') d.oval(x, y, 2.3, 2.3, '#f7fbffcc')
-    else d.oval(x, y, 1.5, 1.5, '#fff6a8ad')
+    else if (light === 'Day') d.oval(x, y, 1.3, 1.3, '#fff6a891')
+    else {
+      const glow = 1 + Math.sin(time * 0.002 + i)
+      const px = x + 10 * Math.sin(time * 0.001 + i * 3)
+      if (!quiet) d.oval(px, y, glow * 3, glow * 3, '#ffcc4825')
+      d.oval(px, y, glow, glow, '#fff99be0')
+    }
   }
 }
