@@ -15,7 +15,7 @@ function load(path) {
   new Function('module', 'exports', 'require', src)(mod, mod.exports, require)
   return mod.exports
 }
-const { identity, reconcile, snapshot } = load('stronghold/receipts.ts')
+const { identity, reconcile, snapshot, homecoming } = load('stronghold/receipts.ts')
 const { start, place } = load('stronghold/src/game.ts')
 const { craft } = load('stronghold/src/journey.ts')
 const { createSession } = load('stronghold/save.ts')
@@ -53,6 +53,23 @@ test('server receipt survives spending and restores with no remint or private ex
   assert.equal(saved.journal.exhibits.length, 0)
   assert.equal(saved.journal.ore[0], 150)
   assert.throws(() => reconcile(saved, { ...book, owner: 'wrong' }, now))
+})
+test('return summary reads only unseen rewards and never changes the wallet', () => {
+  const s = fresh()
+  assert.equal(homecoming(s, book, now), undefined)
+  s.tutorial = 0
+  const before = structuredClone(s)
+  const digest = homecoming(s, book, now)
+  assert.deepEqual(digest.arrivals, ['+250 Cobblestone', '+144 Red Sandstone', '+156 Volcanic Obsidian'])
+  assert.equal(digest.scans, 1)
+  assert.deepEqual(s, before)
+  reconcile(s, book, now)
+  assert.equal(homecoming(s, book, now + 1000), undefined)
+  s.home.buildings[0].finish = now + 5000
+  const later = homecoming(s, book, now + 3600000)
+  assert.deepEqual(later.arrivals, [])
+  assert.deepEqual(later.completed, ['Stronghold Keep reached level 2'])
+  assert.equal(homecoming(s, { ...book, owner: 'someone-else' }, now + 3600000), undefined)
 })
 function fake() {
   let stored = null,

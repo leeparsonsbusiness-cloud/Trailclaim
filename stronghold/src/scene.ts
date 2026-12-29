@@ -1,4 +1,5 @@
 import { Fort, Building, Tile, free, lands, primary, Kind } from './catalog'
+import { banners } from './campaign'
 import { Battle, Block, ring } from './battle'
 import { sprite, units, terrain, portrait, items, crew } from './art'
 
@@ -100,7 +101,7 @@ export function draw(d: Draw, f: Field, three = false) {
       const here = placing && placing.tile.x === cell.x && placing.tile.y === cell.y
       if (here) diamond(x, y, ok ? '#38f379cc' : '#f04029cc', ok ? '#c5ffd0' : '#ffd2c3', 2.8)
       else if (placing) diamond(x, y, ok ? '#0f473525' : '#89180736', ok ? '#eeffce9d' : '#fce2b234')
-      else if (b && outer && !f.aim) diamond(x, y, '#ffe38985', '#fff3ad', 1.35)
+      else if (b && !b.defending && outer && !f.aim) diamond(x, y, '#ffe38985', '#fff3ad', 1.35)
       else
         diamond(
           x,
@@ -165,6 +166,29 @@ export function draw(d: Draw, f: Field, three = false) {
       d.image(sprite(kind, block.level), x, y - s * 0.355, s, s)
       if (kind === 'wall' && bar) diamond(x, y - r * 0.43, lands[fort.region].stone + '73')
     }
+    if (!three && kind === 'keep' && fort.banner != null) {
+      const pole = y - s * 0.86
+      const fx = x - 0.1 * s,
+        dY = Math.sin(time * 0.004) * 1.4
+      d.line(fx, pole + 0.19 * s, fx, pole - 0.12 * s, '#432e1e', 2)
+      d.poly(
+        [
+          fx,
+          pole - 0.12 * s,
+          fx + 0.26 * s,
+          pole - 0.1 * s + dY,
+          fx + 0.18 * s,
+          pole - 0.03 * s + dY,
+          fx + 0.26 * s,
+          pole + 0.03 * s + dY,
+          fx,
+          pole + 0.02 * s,
+        ],
+        banners[fort.banner],
+        '#493421',
+        0.8,
+      )
+    }
     if (block.infusion != null)
       d.image(
         items[block.infusion === 3 ? 13 : block.infusion],
@@ -181,18 +205,17 @@ export function draw(d: Draw, f: Field, three = false) {
       for (let i = 0; i < 4; i++) {
         const u = (i / 4 + time * 0.00038 + block.id) % 1
         const p = s * (0.015 + 0.035 * u)
-        d.oval(
-          x + s * (0.1 - 0.28 * u),
-          y - s * (0.52 + u * 0.38),
-          p,
-          p,
-          u < 0.5 ? '#fff5dc68' : '#fff5dc31',
-        )
+        d.oval(x + s * (0.1 - 0.28 * u), y - s * (0.52 + u * 0.38), p, p, u < 0.5 ? '#fff5dc68' : '#fff5dc31')
       }
     }
     if (b && 'life' in block) {
+      if (b.focus === block.id && block.life > 0) {
+        d.oval(x, y, a * 1.55, r * 1.55, '#ffc95124', '#ffce53', 2)
+        d.label(x, y - s - 5, 'TARGET', 11, '#fff3ad')
+      }
       if (block.flash > b.tick) d.oval(x, y - s * 0.25, s * 0.42, s * 0.36, '#ffbd6159')
-      if (block.life < block.max) life(x, y - s * 0.88, block.life / block.max, '#ff7750')
+      if (block.life < block.max)
+        life(x, y - s * 0.88, block.life / block.max, b.defending ? '#76fb99' : '#ff7750')
       if (condition === 'mist' && ['watch', 'catapult', 'brazier', 'bastion', 'obelisk'].includes(kind))
         d.oval(x, y, s * 0.55, s * 0.18, 'transparent', '#cbffffb5', 1)
     }
@@ -242,15 +265,7 @@ export function draw(d: Draw, f: Field, three = false) {
         const width = Math.max(12, a * (i === 0 ? 1.26 : i === 1 ? 0.89 : 0.84))
         const hop = Math.abs(Math.sin(time * 0.009 + i)) * width * 0.09
         d.oval(x, y, width * 0.35, width * 0.11, '#241c1259')
-        d.image(
-          crew[id],
-          x,
-          y - width * 0.39 - hop,
-          width,
-          width,
-          1,
-          (end.x - keep.x) * Math.cos(phase) < 0,
-        )
+        d.image(crew[id], x, y - width * 0.39 - hop, width, width, 1, (end.x - keep.x) * Math.cos(phase) < 0)
       })
   }
   if (light !== 'Day') {
@@ -271,6 +286,23 @@ export function draw(d: Draw, f: Field, three = false) {
     d.oval(x, y, a * 1.16, r * 1.16, 'transparent', valid ? '#4fff95' : '#ff3322', 3)
   }
   if (b) {
+    if (b.log.encounter === 'outpost' && !b.tick && !b.log.drops.length) {
+      for (const [x, label] of [
+        [0, 'WEST'],
+        [n - 1, 'EAST'],
+      ] as const) {
+        const p = point({ x, y: 5 })
+        diamond(p.x, p.y, x ? '#d6582a' : '#f8c453', '#fff6bd', 2)
+        d.line(p.x - 15, p.y - 24, p.x + 15, p.y - 24, '#112b21', 20)
+        d.label(p.x, p.y - 23, label, 11, '#ffe2a0')
+      }
+    }
+    if (b.defending) {
+      for (const dy of [-2, 0, 2]) {
+        const p = point({ x: n - 1, y: n / 2 - 1 + dy })
+        diamond(p.x, p.y, '#ff63394d', '#ffbc81', 1.8)
+      }
+    }
     for (const t of b.actors)
       if (t.life > 0) {
         const { x, y } = point({
@@ -278,23 +310,29 @@ export function draw(d: Draw, f: Field, three = false) {
           y: t.from.y + (t.y - t.from.y) * frac,
         })
         const s = Math.max(21, a * (t.small ? 0.94 : t.type === 5 ? 2 : 1.57))
+        const foe = t.guard !== b.defending
         const moving = t.x !== t.from.x || t.y !== t.from.y
-        const jump = moving
-          ? Math.abs(Math.sin((b.tick + frac) * 0.51)) * (t.type === 7 ? 0.5 : 0.11) * s
-          : 0
+        const jump = moving ? Math.abs(Math.sin((b.tick + frac) * 0.51)) * (t.type === 7 ? 0.5 : 0.11) * s : 0
         d.oval(
           x,
           y,
           s * 0.47,
           s * 0.155,
-          t.guard ? '#aa350882' : '#0a241c7c',
-          b.rally > b.tick ? '#ffdf5c' : undefined,
+          foe ? '#aa3508ba' : '#0a241c7c',
+          foe ? '#ff7654' : b.rally > b.tick ? '#ffdf5c' : '#98eec1',
           1,
         )
         if (t.type === 8) d.oval(x, y, a * 4.24, r * 4.24, '#d1ffff44', '#d4ffffbb')
         d.image(units[t.type], x, y - jump - s * 0.39, s, s, t.flash > b.tick ? 0.62 : 1, t.face < 0)
         if (t.burn > b.tick) d.image(items[13], x + s * 0.22, y - s * 0.23, s * 0.56, s * 0.56)
-        life(x, y - s - jump, t.life / t.max, t.guard ? '#ff7950' : '#76fb99')
+        life(x, y - s - jump, t.life / t.max, foe ? '#ff7950' : '#76fb99')
+        if (foe)
+          d.poly(
+            [x - 5, y - s - jump - 11, x + 5, y - s - jump - 11, x, y - s - jump - 5],
+            '#f75029',
+            '#ffe4bd',
+            1,
+          )
       }
     for (const e of b.fx) {
       const p = point(e.a),
@@ -318,15 +356,7 @@ export function draw(d: Draw, f: Field, three = false) {
       }
       if (e.kind === 'rock') d.image(items[0], x, y - Math.sin(u * Math.PI) * a * 2, a * 0.92, a * 0.85)
       else if (e.kind === 'horn' || e.kind === 'mist')
-        d.oval(
-          q.x,
-          q.y,
-          a * 6 * u,
-          r * 6 * u,
-          'transparent',
-          e.kind === 'horn' ? '#fff19e' : '#bcf1ee',
-          3,
-        )
+        d.oval(q.x, q.y, a * 6 * u, r * 6 * u, 'transparent', e.kind === 'horn' ? '#fff19e' : '#bcf1ee', 3)
       else if (e.kind === 'dust')
         for (let i = 0; i < 8; i++)
           d.oval(
@@ -352,8 +382,7 @@ export function draw(d: Draw, f: Field, three = false) {
   const count = condition === 'rain' ? 95 : condition === 'mist' ? 10 : 45
   for (let i = 0; i < count; i++) {
     const x = ((i * 199.1 + time * (condition === 'mist' ? 0.019 : 0.009)) % (w + 120)) - 60
-    const y =
-      (i * 173.8 + time * (condition === 'rain' ? 0.42 : condition === 'snow' ? 0.058 : 0.009)) % h
+    const y = (i * 173.8 + time * (condition === 'rain' ? 0.42 : condition === 'snow' ? 0.058 : 0.009)) % h
     if (condition === 'rain') d.line(x, y, x - 4, y + 14, '#d4f3ff70', 1.1)
     else if (condition === 'mist') d.oval(x, y, 120, 16, '#efffff20')
     else if (condition === 'snow') d.oval(x, y, 2.3, 2.3, '#f7fbffcc')

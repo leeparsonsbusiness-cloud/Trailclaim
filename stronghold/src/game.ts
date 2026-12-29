@@ -1,14 +1,6 @@
-import {
-  journal,
-  award,
-  type Journal,
-  type Specimen,
-  register,
-  logMilestone,
-  daily,
-  rules,
-} from './journey'
+import { journal, award, type Journal, type Specimen, register, logMilestone, daily, rules } from './journey'
 import { Battle, Recording, demoAttack } from './battle'
+import { type Campaign, campaign, hasPost, ready } from './campaign'
 import {
   Building,
   Fort,
@@ -72,6 +64,7 @@ export type Player = {
   shield: number
 }
 export type Save = {
+  campaign: Campaign
   journal: Journal
   home: Fort
   bank: number[]
@@ -102,10 +95,7 @@ export type Save = {
 export const weekOf = (t: number) => Math.floor((t + 3 * 86400000) / 604800000)
 export const starter = (p?: Profile) =>
   p
-    ? Math.min(
-        1500,
-        Math.max(0, Math.floor(p.claimedTrails * 6 + p.totalMiles * 2 + p.totalGainFt / 100)),
-      )
+    ? Math.min(1500, Math.max(0, Math.floor(p.claimedTrails * 6 + p.totalMiles * 2 + p.totalGainFt / 100)))
     : 0
 export function start(region: Region, now: number, profile?: Profile, weather?: Weather): Save {
   const bonus = starter(profile),
@@ -114,6 +104,7 @@ export function start(region: Region, now: number, profile?: Profile, weather?: 
   bank[base] = 300 + bonus
   bank[base + 1] = 260 + bonus
   return {
+    campaign: campaign(),
     journal: {
       ...journal(profile?.totalMiles || 0, now),
       roof: region === 'ohio_appalachia' || region === 'desert_sw' ? 1 : 0,
@@ -135,7 +126,7 @@ export function start(region: Region, now: number, profile?: Profile, weather?: 
     surge: 0,
     last: now,
     cups: 0,
-    army: [7, 5, 2, 3, 0, 0, 0, 0, 0],
+    army: [5, 4, 1, 0, 0, 0, 0, 0, 0],
     tutorial: 1,
     shield: 0,
     log: [],
@@ -156,8 +147,7 @@ export function start(region: Region, now: number, profile?: Profile, weather?: 
     muted: false,
   }
 }
-export const cap = (s: Save) =>
-  250 + 150 * (s.home.buildings.find((b) => b.kind === 'vault')?.level || 0)
+export const cap = (s: Save) => 250 + 150 * (s.home.buildings.find((b) => b.kind === 'vault')?.level || 0)
 export const capacity = (s: Save) =>
   16 + 4 * (s.home.buildings.find((b) => b.kind === 'barracks')?.level || 0)
 export const total = (a: number[]) => a.reduce((x, y) => x + y, 0)
@@ -187,7 +177,7 @@ export function tick(s: Save, now: number, solo = true) {
       logMilestone(s.journal, structures[b.kind][0] + ' reached level ' + b.level, now)
     }
   s.home.rank = keepLevel(s.home) >= 4 ? 3 : keepLevel(s.home) >= 2 ? 2 : 1
-  if (solo && s.home.conquest && s.raidDue && now >= s.raidDue && now >= s.shield) {
+  if (solo && s.campaign.held && s.home.conquest && s.raidDue && now >= s.raidDue && now >= s.shield) {
     const r = regions[(primary(s.home.region) / 2 + 1 + (s.log.length % 3)) % 4]
     defend(s, rival(r, 1), demoAttack(s.home, now >>> 0), now)
   }
@@ -287,6 +277,20 @@ export function place(s: Save, kind: Kind, t: Tile, id?: number) {
   s.home.buildings.push(build(1 + Math.max(...s.home.buildings.map((b) => b.id)), kind, t.x, t.y))
   return true
 }
+export function skipIntro(s: Save) {
+  if (s.tutorial === 1 && !place(s, 'watch', { x: 8, y: 6 })) return false
+  s.tutorial = 0
+  s.campaign.compact = true
+  return true
+}
+export const guardCost = (s: Save): [number, number][] => [[primary(s.home.region) + 1, 21]]
+export function muster(s: Save) {
+  if (!s.campaign.outpost || !hasPost(s.home) || s.campaign.guard || !spend(s, guardCost(s))) return false
+  s.campaign.guard = 3
+  award(s.journal, 'train', s.last)
+  logMilestone(s.journal, 'River guard • Three defenders ready', s.last)
+  return true
+}
 export const trainPrice = (s: Save, i: number): [number, number][] => [
   [troops[i][8] ?? primary(s.home.region) + 1, troops[i][6]],
 ]
@@ -316,14 +320,7 @@ export function reward(f: Fort, percent: number, stars: number) {
     Math.round((0.82 * m * percent) / 100) + (stars ? 40 : 0),
   ]
 }
-function report(
-  s: Save,
-  b: Battle,
-  opponent: Fort,
-  time: number,
-  defense: boolean,
-  lost = [0, 0],
-): Report {
+function report(s: Save, b: Battle, opponent: Fort, time: number, defense: boolean, lost = [0, 0]): Report {
   const { log, percent, stars } = b
   const entry = {
     id: String(time) + '-' + log.seed,
@@ -341,18 +338,49 @@ function report(
   return entry
 }
 export function finish(s: Save, b: Battle, now: number, solo = true) {
+  const c = s.campaign
+  if (b.defending) {
+    const entry = report(s, b, rival(s.home.region, 0), now, true)
+    entry.opponent.name = 'River Raiders'
+    entry.stars = b.held ? (b.keep.life === b.keep.max ? 3 : b.keep.life > b.keep.max / 2 ? 2 : 1) : 0
+    entry.cups = 0
+    entry.loot = [0, 0]
+    if (ready(s) && !c.held) {
+      if (b.held) {
+        c.held = true
+        c.retries = 0
+        s.journal.gold += 100
+        s.journal.gameXP += 150
+        logMilestone(s.journal, 'River pass secured • +100 Trail Gold and 150 XP', now)
+        if (solo && s.home.conquest) s.raidDue = now + rules.shieldHours * 3600000
+      } else c.retries++
+    }
+    return entry
+  }
   const opponent = b.log.defenderLayoutSnapshot
   const entry = report(s, b, opponent, now, false)
   const idx = primary(opponent.region)
+  if (b.log.encounter === 'outpost') {
+    if (c.outpost || !b.recovered || !b.log.drops.length) {
+      entry.loot = [0, 0]
+      entry.cups = 0
+      entry.stars = 0
+      if (!c.outpost) c.retries++
+      return entry
+    }
+    s.tutorial = 0
+    c.outpost = true
+    c.retries = 0
+    c.compact = false
+    logMilestone(s.journal, 'The caravan returned • River pass unlocked', now)
+  }
+  if (entry.stars && !c.victories.includes(opponent.id)) c.victories.push(opponent.id)
   if (b.log.drops.length) award(s.journal, 'raid', now)
   s.cups += entry.cups
   if (opponent.friend && !opponent.remote) delete s.donations[opponent.id]
   entry.loot.forEach((v, i) => (s.bank[idx + i] += v))
-  for (const d of b.log.drops) s.army[d.unitType] = Math.max(0, s.army[d.unitType] - 1)
-  if (s.tutorial === 3) {
-    s.tutorial = 0
-    if (solo) s.raidDue = now + 90000
-  }
+  // Rowan lends the introductory patrol. A retry never empties the player's army.
+  if (!b.log.encounter) for (const d of b.log.drops) s.army[d.unitType] = Math.max(0, s.army[d.unitType] - 1)
   if (opponent.remote && b.log.drops.length)
     s.outbox.push({
       id: s.home.id + '-' + entry.id,
@@ -393,6 +421,9 @@ export function receive(s: Save, mail: Mail, now: number) {
 export function demoKingdom(now: number) {
   const s = start('sierra_ca', now)
   s.tutorial = 0
+  s.campaign = { ...campaign(true), guard: 3, held: true, compact: true }
+  s.army = [7, 5, 2, 3, 0, 0, 0, 0, 0]
+  s.home.buildings.push(build(5, 'barracks', 2, 5))
   s.bank = s.bank.map((v, i) => v + (i < 2 ? 800 : 110))
   s.journal.miles = 128
   s.journal.explorerXP = 12800

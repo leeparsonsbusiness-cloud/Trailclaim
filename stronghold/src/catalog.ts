@@ -101,8 +101,7 @@ export const structures = {
 } as const
 export type Kind = keyof typeof structures
 export const kinds = Object.keys(structures) as Kind[]
-export const tower = (k: Kind) =>
-  ['watch', 'bastion', 'brazier', 'obelisk', 'catapult', 'totem'].includes(k)
+export const tower = (k: Kind) => ['watch', 'bastion', 'brazier', 'obelisk', 'catapult', 'totem'].includes(k)
 export const wooden = (k: Kind) =>
   ['watch', 'mill', 'barracks', 'post', 'hall', 'catapult', 'totem'].includes(k)
 export const troops = [
@@ -116,17 +115,7 @@ export const troops = [
   ['Desert Obsidian Stalker', 'Leap • Hunts defenses', 136, 38, 2.8, 1, 24, 1, 5],
   ['PNW Mist Warden', 'Mist • Heals allies in range', 148, 12, 1.9, 2.6, 24, 1, 7],
 ] as const
-export const short = [
-  'Ranger',
-  'Axeman',
-  'Ram',
-  'Hound',
-  'Siege',
-  'Golem',
-  'Archer',
-  'Stalker',
-  'Warden',
-]
+export const short = ['Ranger', 'Axeman', 'Ram', 'Hound', 'Siege', 'Golem', 'Archer', 'Stalker', 'Warden']
 export type Tile = { x: number; y: number }
 export type Building = Tile & {
   kind: Kind
@@ -136,6 +125,8 @@ export type Building = Tile & {
   finish?: number
 }
 export type Fort = {
+  settlement?: string
+  banner?: number
   size?: number
   conquest?: boolean
   roof?: number
@@ -185,7 +176,6 @@ export function layout(rank: number, region: Region): Building[] {
     add('keep', 5, 5)
     add('quarry', 3, 9)
     add('mill', 8, 2)
-    add('barracks', 2, 5)
     add('vault', 6, 9)
     return ls
   }
@@ -194,6 +184,7 @@ export function layout(rank: number, region: Region): Building[] {
   add('mill', 8, 4)
   if (rank === 0) {
     add('watch', 7, 7)
+    for (let y = 4; y <= 6; y++) add('wall', 7, y)
     return ls
   }
   add('barracks', 3, 4)
@@ -239,7 +230,7 @@ export function rival(region: Region, rank: number, friend = false): Fort {
         : place.names[rank - 1],
     weather: rank === 2 ? { condition: 'rain', tempF: 59 } : place.weather,
     buildings: layout(rank, region),
-    guards: rank === 3 ? [0, 1, 0] : [],
+    guards: rank === 0 ? [1, 0] : rank === 3 ? [0, 1, 0] : [],
   }
 }
 export const rivals = regions.flatMap((r) => [1, 2, 3].map((rank) => rival(r, rank)))

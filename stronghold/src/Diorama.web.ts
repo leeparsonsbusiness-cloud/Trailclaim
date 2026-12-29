@@ -1,4 +1,5 @@
 import * as G from 'three'
+import { banners } from './campaign'
 import { Field, project, treeTile } from './scene'
 import { lightAt, roofs } from './journey'
 import { regions } from './catalog'
@@ -86,16 +87,7 @@ function landscape(f: Field, light: string) {
       part(3, x, y, z, h * 0.17, h, h * 0.17, c)
       for (const dir of [-1, 1]) {
         box(x + dir * h * 0.13, y + h * (dir === 1 ? 0.35 : 0.52), z, 0.31 * h, 0.13 * h, 0.12 * h, c)
-        part(
-          3,
-          x + dir * h * 0.23,
-          y + h * (dir === 1 ? 0.35 : 0.52),
-          z,
-          h * 0.13,
-          h * 0.32,
-          h * 0.13,
-          c,
-        )
+        part(3, x + dir * h * 0.23, y + h * (dir === 1 ? 0.35 : 0.52), z, h * 0.13, h * 0.32, h * 0.13, c)
       }
       rock(x, y + h * 0.95, z, h * 0.14, h * 0.12, h * 0.14, '#f57838')
       return
@@ -107,8 +99,7 @@ function landscape(f: Field, light: string) {
       rock(x + h * 0.14, y + h * 0.27, z - h * 0.12, 0.55 * h, 0.6 * h, 0.53 * h, leaf)
       if (snow) rock(x, y + 0.89 * h, z, 0.56 * h, 0.21 * h, 0.57 * h, '#f8ffff')
     } else {
-      const palette =
-        rand() > 0.5 ? ['#144437', '#1b6846', '#348453'] : ['#1b513b', '#377044', '#568a44']
+      const palette = rand() > 0.5 ? ['#144437', '#1b6846', '#348453'] : ['#1b513b', '#377044', '#568a44']
       for (let i = 0; i < 3; i++) {
         const w = h * (0.64 - i * 0.115)
         part(1, x, y + (0.14 + i * 0.209) * h, z, w, 0.5 * h, w, palette[i])
@@ -217,7 +208,7 @@ function landscape(f: Field, light: string) {
     }
     const flag = (x: number, z: number, y: number) => {
       part(3, x, y, z, 0.044, 0.72, 0.044, wood)
-      box(x + 0.23, y + 0.38, z, 0.46, 0.29, 0.035, '#c93515')
+      box(x + 0.23, y + 0.38, z, 0.46, 0.29, 0.035, fort.banner == null ? '#c93515' : banners[fort.banner])
       box(x + 0.19, y + 0.44, z, 0.09, 0.17, 0.049, gold)
       rock(x, y + 0.69, z, 0.11, 0.12, 0.11, gold)
     }
@@ -403,6 +394,7 @@ export function createWorld(scene: G.Scene, gl: G.WebGLRenderer, camera: G.Ortho
         f.fort.region,
         f.fort.size,
         f.fort.roof,
+        f.fort.banner,
         condition,
         f.fort.buildings,
         light,

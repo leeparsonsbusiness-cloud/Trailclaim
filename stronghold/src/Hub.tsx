@@ -12,7 +12,9 @@ import {
   Footprints,
   Tent,
 } from 'lucide-react-native'
-import { Save } from './game'
+import { Save, price } from './game'
+import { chapter, countWalls } from './campaign'
+import { Orders } from './CampaignUI'
 import { Building, Tile, primary, lands, structures, keepLevel, free, materials } from './catalog'
 import type { Page } from './Lodge'
 import { sprite, items, crew, ores } from './art'
@@ -40,6 +42,8 @@ import { Placement } from './scene'
 import Board from './Board'
 export type Panel =
   | Page
+  | 'homecoming'
+  | 'campaign'
   | 'settings'
   | 'bank'
   | 'build'
@@ -68,6 +72,7 @@ export type HubProps = {
   open: (p: Panel) => void
   world: () => void
   raid: () => void
+  toggle: () => void
   inspect: (b: Building) => void
   collect: (i: number) => void
   place?: Placement
@@ -82,6 +87,7 @@ export default function Hub({
   open,
   world,
   raid,
+  toggle,
   inspect,
   collect,
   place,
@@ -98,13 +104,23 @@ export default function Hub({
     idx = primary(reg),
     lv = keepLevel(s.home),
     guide = s.tutorial
+  const goal = chapter(s).current
+
+  const quote =
+    place && !place.id && !guide
+      ? place.kind === 'wall' && s.journal.wallKits > 0
+        ? 'Masonry kit · 1 free section'
+        : price(s, place.kind)
+            .map(([id, qty]) => qty + ' ' + materials[id])
+            .join('  ·  ')
+      : ''
   const valid = place && free(s.home, place.tile, place.id)
   const top = inset.top + (small ? 48 : wide ? 95 : 115),
-    bottom = inset.bottom + (small ? 77 : guide || place ? 146 : 116)
+    bottom =
+      inset.bottom + (guide || place ? (small ? 110 : 162) : small ? 128 : s.campaign.compact ? 144 : 168)
   const onTap = (t: Tile, b?: Building) => {
     if (place) {
-      if (Math.min(t.x, t.y, (s.home.size || 12) - 1 - t.x, (s.home.size || 12) - 1 - t.y) >= 0)
-        position(t)
+      if (Math.min(t.x, t.y, (s.home.size || 12) - 1 - t.x, (s.home.size || 12) - 1 - t.y) >= 0) position(t)
       return
     }
     if (guide) {
@@ -170,7 +186,14 @@ export default function Hub({
             <Pic source={crew[s.journal.commander]} size={wide ? 48 : 31} />
             <View style={{ gap: 2 }}>
               <Kicker size={wide ? 10 : 8}>KEEP LV {lv}</Kicker>
-              <Heading size={wide ? 18 : 13}>{lands[reg].name}</Heading>
+              <T
+                face="Display"
+                lines={1}
+                size={wide ? 18 : 13}
+                style={{ maxWidth: wide ? 192 : w < 365 ? 91 : 134 }}
+              >
+                {s.home.settlement || lands[reg].name}
+              </T>
             </View>
           </Tap>
           <View style={{ flex: 1 }} />
@@ -220,10 +243,7 @@ export default function Hub({
         <View style={{ ...row, gap: 7 }}>
           {!wide && (
             <>
-              <Tap
-                on={() => open('weather')}
-                style={{ padding: 8, borderRadius: 13, backgroundColor: pine }}
-              >
+              <Tap on={() => open('weather')} style={{ padding: 8, borderRadius: 13, backgroundColor: pine }}>
                 <Climate weather={s.home.weather} />
               </Tap>
               {[idx, idx + 1].map((i) => (
@@ -292,7 +312,7 @@ export default function Hub({
           </T>
         </Tap>
       )}
-      {!guide && !place && !small && (
+      {!guide && !place && !small && s.campaign.held && (
         <View style={{ position: 'absolute', left: wide ? 22 : 12, bottom: bottom + 14, gap: 10 }}>
           {(
             [
@@ -317,8 +337,13 @@ export default function Hub({
           alignItems: 'center',
         }}
       >
+        {!guide && !place && (
+          <View style={{ width: '100%', maxWidth: 506, marginBottom: 7 }}>
+            <Orders s={s} short={h < 480} details={() => open('campaign')} toggle={toggle} />
+          </View>
+        )}
         {guide || place ? (
-          <Card style={{ maxWidth: 540, width: '100%', gap: 10, padding: small ? 9 : 15 }}>
+          <Card style={{ width: '100%', maxWidth: 540, gap: 10, padding: small ? 9 : 15 }}>
             <View style={{ ...row, gap: 10 }}>
               {!small && (
                 <Pic
@@ -330,30 +355,33 @@ export default function Hub({
                 {!small && (
                   <Kicker size={9}>
                     {guide
-                      ? 'FIRST STEPS   ' + guide + ' / 3'
+                      ? 'CHAPTER 1   •   ' + guide + ' / 3'
                       : place?.id
                         ? 'MOVE BUILDING'
-                        : 'NEW BUILDING'}
+                        : place?.kind === 'wall' && goal.action === 'wall'
+                          ? 'RIVER WALL   •   ' + (countWalls(s.home) + 1) + ' / 5'
+                          : 'NEW BUILDING'}
                   </Kicker>
                 )}
                 <Heading size={wide ? 22 : 17}>
-                  {place
-                    ? guide
-                      ? 'Place your Watchtower'
-                      : structures[place.kind][0]
-                    : guide === 2
-                      ? 'Collect from the quarry'
-                      : 'Raid the Bandit Outpost'}
+                  {place ? (guide ? 'Place your Watchtower' : structures[place.kind][0]) : goal.title}
                 </Heading>
-                {!small && (
-                  <T size={12} c={soft}>
+                {!!quote && (
+                  <T c={light} size={11}>
+                    {quote}
+                  </T>
+                )}
+                {(!small || h > 455) && (
+                  <T size={small ? 11 : 12} c={soft}>
                     {place
                       ? !valid
                         ? 'Tile unavailable. Pick an open tile.'
-                        : 'Tap or drag to choose an open tile.'
-                      : guide === 2
-                        ? 'Tap the quarry or collect here.'
-                        : 'Deploy your squad in a 30-second raid.'}
+                        : guide
+                          ? goal.tip
+                          : place.kind === 'wall' && goal.action === 'wall'
+                            ? 'Block the river path. Tap to adjust, then confirm.'
+                            : 'Tap or drag to choose an open tile.'
+                      : goal.tip}
                   </T>
                 )}
               </View>
@@ -369,7 +397,7 @@ export default function Hub({
                   tone={guide === 3 ? 'raid' : 'gold'}
                   on={place ? commit : guide === 2 ? () => collect(0) : raid}
                 >
-                  {place ? 'Place here' : guide === 2 ? 'Collect' : 'First raid'}
+                  {place ? 'Place here' : guide === 2 ? 'Collect' : goal.button}
                 </Btn>
               )}
             </View>
@@ -380,7 +408,7 @@ export default function Hub({
                 tone={guide === 3 ? 'raid' : 'gold'}
                 on={place ? commit : guide === 2 ? () => collect(0) : raid}
               >
-                {place ? 'Place here' : guide === 2 ? 'Collect' : 'First raid'}
+                {place ? 'Place here' : guide === 2 ? 'Collect' : goal.button}
               </Btn>
             )}
           </Card>

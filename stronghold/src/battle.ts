@@ -10,6 +10,10 @@ export type Recording = {
   abilities: Ability[]
   seconds: number
   endTick?: number
+  // Stored with the replay. Earlier recordings retain the original rules.
+  encounter?: 'outpost' | 'defense'
+  assist?: boolean
+  orders?: { tick: number; target: number }[]
 }
 export type Target = Tile & { life: number; max: number; cool: number; flash: number }
 export type Fighter = Target & {
@@ -37,10 +41,35 @@ export function record(f: Fort, seed: number): Recording {
   return {
     seed,
     defenderLayoutSnapshot: JSON.parse(JSON.stringify(f)),
-    seconds: f.rank === 0 ? 30 : f.rank >= 3 ? 60 : 50,
+    encounter: f.rank === 0 ? 'outpost' : undefined,
+    seconds: f.rank === 0 ? 45 : f.rank >= 3 ? 60 : 50,
     drops: [],
     abilities: [],
   }
+}
+export const loanedPatrol = [5, 4, 1, 0, 0, 0, 0, 0, 0]
+const patrolSize = loanedPatrol.reduce((a, b) => a + b, 0)
+export const counterattackAt = 7 * HZ
+export const secondWaveAt = 11 * HZ
+export function invasion(home: Fort, seed: number, assist = false): Recording {
+  const log = record(home, seed)
+  log.encounter = 'defense'
+  log.assist = assist
+  log.seconds = 26
+  const size = home.size || 12
+  const wave = (units: number[], at: number) => {
+    units.forEach((unitType, i) =>
+      log.drops.push({
+        tick: at + i * 12,
+        unitType,
+        gridX: size - 1,
+        gridY: size / 2 - 1 + [0, -1, 1, -2, 2, 0, -1][i],
+      }),
+    )
+  }
+  wave([1, 0, 0, 1], 0)
+  wave([2, 1, 0, 1, 0], secondWaveAt)
+  return log
 }
 export class Battle {
   get size() {
@@ -48,6 +77,7 @@ export class Battle {
   }
   tick = 0
   rally = 0
+  focus?: number
   blocks: Block[]
   actors: Fighter[] = []
   fx: FX[] = []
@@ -64,11 +94,41 @@ export class Battle {
       flash: 0,
     }))
     this.weather = log.defenderLayoutSnapshot.weather.condition
+    if (log.encounter === 'outpost') {
+      this.spawn(1, { x: 8, y: 5 }, true)
+      this.spawn(0, { x: 4, y: 6 }, true)
+    } else if (this.defending) {
+      const post = this.blocks.find((b) => b.kind === 'barracks') || this.keep
+      for (const [i, type] of [0, 1, 0].entries())
+        this.spawn(type, { x: post.x - 1 + i, y: post.y + 1 }, true)
+      if (log.assist) for (const dx of [-1, 1]) this.spawn(0, { x: this.keep.x + dx, y: this.keep.y }, true)
+    }
+  }
+  get defending() {
+    return this.log.encounter === 'defense'
+  }
+  get keep() {
+    return this.blocks.find((b) => b.kind === 'keep')!
+  }
+  get held() {
+    return this.defending && this.keep.life > 0 && this.over && this.log.endTick == null
+  }
+  get recovered() {
+    return (
+      this.log.encounter === 'outpost' &&
+      this.keep.life <= 0 &&
+      this.tick > counterattackAt &&
+      !this.guardsLeft
+    )
+  }
+  get guardsLeft() {
+    return this.actors.filter((a) => a.life > 0 && a.guard).length
   }
   get percent() {
     return Math.floor((100 * this.blocks.filter((b) => b.life <= 0).length) / this.blocks.length)
   }
   get stars() {
+    if (this.log.encounter === 'outpost' && !this.recovered) return 0
     return this.percent === 100
       ? 3
       : this.blocks.some((b) => b.kind === 'keep' && b.life <= 0)
@@ -78,6 +138,20 @@ export class Battle {
           : 0
   }
   get over() {
+    if (
+      this.defending &&
+      (this.keep.life <= 0 ||
+        (this.tick > this.log.drops[this.log.drops.length - 1].tick &&
+          !this.actors.some((a) => !a.guard && a.life > 0)))
+    )
+      return true
+    if (this.log.encounter === 'outpost') {
+      const spent =
+        this.log.drops.length === patrolSize &&
+        this.log.drops.every((d) => d.tick < this.tick) &&
+        !this.actors.some((a) => !a.guard && a.life > 0)
+      return spent || this.recovered || this.tick >= (this.log.endTick ?? this.log.seconds * HZ)
+    }
     return this.tick >= (this.log.endTick ?? this.log.seconds * HZ) || this.percent === 100
   }
   get seconds() {
@@ -92,8 +166,7 @@ export class Battle {
   }
   private hit(target: Target, damage: number) {
     if (target.life <= 0) return
-    if ('kind' in target && target.kind === 'totem' && this.weather === 'mist' && this.random() < 0.1)
-      return
+    if ('kind' in target && target.kind === 'totem' && this.weather === 'mist' && this.random() < 0.1) return
     target.life = Math.max(0, target.life - damage)
     target.flash = this.tick + 3
     if (!target.life) {
@@ -141,7 +214,14 @@ export class Battle {
       a,
       this.actors.filter((o) => o.life > 0 && o.guard !== a.guard),
     )
+    // Finish the rescue instead of wandering off to hit abandoned buildings.
+    if (this.log.encounter === 'outpost' && enemy && (!this.keep.life || distance(a, enemy) <= 3.2))
+      return enemy
     if (a.guard || (enemy && distance(a, enemy) < 2.8)) return enemy
+    if (this.focus != null) {
+      const chosen = this.blocks.find((b) => b.id === this.focus && b.life > 0)
+      if (chosen) return chosen
+    }
     return this.nearest(
       a,
       this.blocks.filter((b) => b.life > 0),
@@ -177,8 +257,7 @@ export class Battle {
         const x = t.x + dx,
           y = t.y + dy,
           key = y * this.size + x
-        if (x < 0 || x >= this.size || y < 0 || y >= this.size || seen.has(key) || blocked.has(key))
-          continue
+        if (x < 0 || x >= this.size || y < 0 || y >= this.size || seen.has(key) || blocked.has(key)) continue
         seen.add(key)
         q.push({ x, y, first: t.first || { x, y } })
       }
@@ -190,7 +269,7 @@ export class Battle {
     a.from = position(a)
     if (a.burn > this.tick && this.tick % 10 === 0) this.hit(a, this.weather === 'rain' ? 3.6 : 4)
     if (a.life <= 0) return
-    const rally = !a.guard && this.rally > this.tick ? 1.25 : 1
+    const rally = a.guard === this.defending && this.rally > this.tick ? 1.25 : 1
     const slow = a.slow > this.tick ? 0.65 : 1
     a.cool -= rally
     if (a.type === 8 && this.tick % 10 === 0) {
@@ -224,8 +303,7 @@ export class Battle {
       a.y += (dest.y - a.y) * step
     } else if (a.cool <= 0) {
       a.cool += HZ
-      const attack =
-        dps * (a.small ? 0.55 : 1) * (slow < 1 ? 0.78 : 1) * (this.random() < 0.09 ? 1.45 : 1)
+      const attack = dps * (a.small ? 0.55 : 1) * (slow < 1 ? 0.78 : 1) * (this.random() < 0.09 ? 1.45 : 1)
       if (a.type === 6) {
         this.effect(a, target, 'fire')
         for (const b of [...this.blocks, ...this.actors.filter((o) => o.guard)]) {
@@ -250,9 +328,7 @@ export class Battle {
     const range = b.kind === 'catapult' ? 5 : 4
     const near = this.actors.filter(
       (a) =>
-        a.life > 0 &&
-        !a.guard &&
-        distance(b, a) <= range - (a.type === 7 && this.weather !== 'mist' ? 1 : 0),
+        a.life > 0 && !a.guard && distance(b, a) <= range - (a.type === 7 && this.weather !== 'mist' ? 1 : 0),
     )
     const a = this.nearest(b, near)
     if (!a) return
@@ -280,6 +356,7 @@ export class Battle {
   step() {
     if (this.over) return
     this.fx = this.fx.filter((f) => f.start + f.duration > this.tick)
+    for (const order of this.log.orders || []) if (order.tick === this.tick) this.focus = order.target
     for (const d of this.log.drops)
       if (d.tick === this.tick && ring({ x: d.gridX, y: d.gridY }, this.size))
         this.spawn(d.unitType, { x: d.gridX, y: d.gridY })
@@ -287,6 +364,10 @@ export class Battle {
       if (e.tick === this.tick) {
         const tile = { x: e.gridX, y: e.gridY }
         if (e.kind === 'horn') {
+          if (this.defending) {
+            this.spawn(0, this.keep, true)
+            this.spawn(1, this.keep, true)
+          }
           this.rally = this.tick + 6 * HZ
           this.effect(tile, tile, 'horn', 18)
         } else {
@@ -297,11 +378,18 @@ export class Battle {
               'rock',
               7 + i,
             )
-          for (const b of [...this.blocks, ...this.actors.filter((a) => a.guard)])
-            if (distance(tile, b) <= 2.12) this.hit(b, 122)
+          const targets = this.defending
+            ? this.actors.filter((a) => !a.guard)
+            : [...this.blocks, ...this.actors.filter((a) => a.guard)]
+          for (const b of targets) if (distance(tile, b) <= 2.12) this.hit(b, this.defending ? 140 : 122)
         }
       }
-    if (!this.released && this.actors.length) {
+    if (this.log.encounter === 'outpost' && this.tick === counterattackAt) {
+      this.spawn(1, { x: 5, y: 4 }, true)
+      if (!this.log.assist) this.spawn(0, { x: 4, y: 5 }, true)
+      this.effect(this.keep, this.keep, 'horn', 20)
+    }
+    if (!this.log.encounter && !this.released && this.actors.length) {
       this.released = true
       const hall = this.blocks.find((b) => b.kind === 'hall' && b.life > 0)
       if (hall) for (const t of this.log.defenderLayoutSnapshot.guards) this.spawn(t, hall, true)

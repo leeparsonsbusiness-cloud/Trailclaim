@@ -1,5 +1,5 @@
-import { award, logMilestone, type Exhibit } from './src/journey'
-import { primary, type Region } from './src/catalog'
+import { award, minerals, logMilestone, type Exhibit } from './src/journey'
+import { materials, structures, primary, type Region } from './src/catalog'
 import { type Save, type Profile, weekOf } from './src/game'
 
 type Source = { id: string; region: Region; amount: number }
@@ -113,4 +113,33 @@ export function snapshot(s: Save): Save {
     log: s.log.slice(0, 30),
     journal: { ...s.journal, exhibits: [], history: s.journal.history.slice(0, 160) },
   }
+}
+
+// Read the prior receipt cursor before reconcile advances it. This view never
+// applies a reward, and the collection and production buttons stay independent.
+export function homecoming(s: Save, book: Book | undefined, at: number) {
+  if (s.tutorial || (book && book.owner !== s.home.id)) return
+  const seen = new Set(s.events)
+  const totals = new Map<string, number>()
+  const add = (name: string, n: number) => totals.set(name, (totals.get(name) || 0) + n)
+  let scans = 0
+  for (const v of book?.receipts || []) {
+    const key = v.type + '/' + v.id
+    if (v.type === 'founder' || v.history || seen.has(key)) continue
+    seen.add(key)
+    if (v.type === 'scan') {
+      scans++
+      add(v.stock == null ? minerals[v.index][0] : materials[v.stock], v.amount)
+    } else {
+      const i = primary(v.region)
+      add(materials[i], v.amount)
+      add(materials[i + 1], v.amount + 12)
+    }
+  }
+  const arrivals = Array.from(totals, ([name, n]) => '+' + n + ' ' + name)
+  const completed = s.home.buildings
+    .filter((b) => b.finish && b.finish <= at)
+    .map((b) => structures[b.kind][0] + ' reached level ' + (b.level + 1))
+  if (at - s.last < 15 * 60000 && !arrivals.length) return
+  return { arrivals, completed: [...new Set(completed)], scans }
 }

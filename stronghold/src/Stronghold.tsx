@@ -19,6 +19,8 @@ import {
   VolumeX,
 } from 'lucide-react-native'
 import { Battle } from './battle'
+import { chapter, restoreStory, suggested, ready as defenseReady } from './campaign'
+import { Founding, OrdersSheet, Debrief } from './CampaignUI'
 import {
   Region,
   Weather,
@@ -51,6 +53,8 @@ import {
   Mail,
   start,
   demoKingdom,
+  muster,
+  skipIntro,
   tick,
   trail,
   collect,
@@ -72,7 +76,7 @@ import {
 } from './game'
 import Lodge from './Lodge'
 import { Welcome } from './Welcome'
-import { reconcile } from '../receipts'
+import { reconcile, homecoming } from '../receipts'
 import { StrongholdProps } from './sync'
 import { Placement } from './scene'
 import { Opening, World } from './Atlas'
@@ -172,6 +176,7 @@ function Game({
     [to, setTo] = useState<Fort>(friends[0]),
     [donor, setDonor] = useState(0),
     [qty, setQty] = useState(1)
+  const [digest, showDigest] = useState<ReturnType<typeof homecoming>>()
   const [storageError, warn] = useState(false)
   const { width: w, height: h } = useSafeAreaFrame()
   const close = () => open(blank)
@@ -207,9 +212,17 @@ function Game({
         if (!active) return
         if (raw) {
           const s = JSON.parse(raw) as Save
-          tick(s, Date.now(), !exchange)
+          restoreStory(s)
+          const at = Date.now()
+          const summary = homecoming(s, bridge?.book, at)
+          tick(s, at, !exchange)
+          if (summary) {
+            showDigest(summary)
+            open('homecoming')
+          }
           prefs.muted = s.muted
           ref.current = s
+          if (s.tutorial === 1 && !s.home.settlement) open('starter')
           if (s.tutorial === 1) setPlace({ kind: 'watch', tile: { x: 8, y: 6 } })
         }
       })
@@ -248,12 +261,11 @@ function Game({
     const t = Date.now()
     tick(s, t, !exchange)
     const changedWeather =
-      weather &&
-      (weather.condition !== s.home.weather.condition || weather.tempF !== s.home.weather.tempF)
+      weather && (weather.condition !== s.home.weather.condition || weather.tempF !== s.home.weather.tempF)
     if (changedWeather) s.home.weather = { ...weather }
     let minted = bridge ? reconcile(s, bridge.book, t) : 0
     for (const e of events || []) if (trail(s, e, t)) minted++
-    if (minted) note('Trail journal updated')
+    if (minted && panel !== 'homecoming') note('Trail journal updated')
     if (minted || changedWeather) update()
     else if (bridge) redraw()
   }, [hasSave, events, weather?.tempF, weather?.condition])
@@ -307,6 +319,7 @@ function Game({
   useEffect(() => {
     if (Platform.OS !== 'android') return
     const sub = BackHandler.addEventListener('hardwareBackPress', () => {
+      if (panel === 'starter') return true
       if (panel !== blank) {
         close()
         return true
@@ -394,6 +407,24 @@ function Game({
         </Btn>
         {s && (
           <>
+            {s.tutorial > 0 && (
+              <Btn
+                on={() => {
+                  if (skipIntro(s)) {
+                    setPlace(undefined)
+                    update()
+                    close()
+                  }
+                }}
+              >
+                Skip guidance
+              </Btn>
+            )}
+            {!s.tutorial && (
+              <Btn tone="quiet" on={() => open('campaign')}>
+                What should I do next?
+              </Btn>
+            )}
             {!s.tutorial && <Btn on={() => open('lodge')}>Ranger lodge</Btn>}
             <Btn tone="quiet" on={() => open('display')}>
               Kingdom settings
@@ -414,7 +445,9 @@ function Game({
                 ? online
                   ? 'Campfire connected'
                   : 'Connecting to Campfire…'
-                : 'Solo play with local Campfire companions. Progress saves on this device.'}
+                : bridge
+                  ? 'Castle progress syncs to your Trailclaim account.'
+                  : 'Solo play with local Campfire companions. Progress saves on this device.'}
             </Copy>
             {!profile && (
               <Btn tone="quiet" small on={() => open('reset')}>
@@ -428,9 +461,9 @@ function Game({
       <Sheet title="Field guide" on={() => open('settings')}>
         <Heading size={19}>Build on the hill</Heading>
         <Copy>
-          Tap a building to inspect it. Tap a supply bubble to collect it. Pinch or use + and − to zoom,
-          then drag to explore. When placing a building, tap a tile or drag the preview. Green means the
-          tile is open.
+          Tap a building to inspect it. Tap a supply bubble to collect it. Pinch or use + and − to zoom, then
+          drag to explore. When placing a building, tap a tile or drag the preview. Green means the tile is
+          open.
         </Copy>
         <Heading size={19}>Bring resources home</Heading>
         <Copy>
@@ -439,18 +472,21 @@ function Game({
         </Copy>
         <Heading size={19}>From scan to castle</Heading>
         <Copy>
-          Visit the museum in the Lodge. A first on-hike cobblestone discovery earns 250 stones. Spend
-          100 at the forge, then place four free walls under Build. The discovery stays in the museum.
+          Visit the museum in the Lodge. A first on-hike cobblestone discovery earns 250 stones. Spend 100 at
+          the forge, then place four free walls under Build. The discovery stays in the museum.
         </Copy>
         <Heading size={19}>Deploy on the gold edge</Heading>
         <Copy>
-          Pick a unit, then tap the perimeter for each deployment. Rally grants +25% movement and attack
-          speed for 6 seconds. Aim the barrage anywhere for area damage. Each ability works once per
-          raid.
+          Pick a unit, then tap the perimeter for each deployment. Rally grants +25% movement and attack speed
+          for 6 seconds. Aim the barrage anywhere for area damage. Each ability works once per raid.
         </Copy>
         <Copy>
-          Earn one star at 50% destruction, two for the Keep, and three for clearing the hill. Deployed
-          troops leave your squad. Train new ones at the barracks.
+          At the Bandit Outpost, break the Keep and defeat its guards. Your patrol returns for free. Hold the
+          river pass against two waves to earn 100 Trail Gold. Tap the mission card to see Rowan’s advice.
+        </Copy>
+        <Copy>
+          In regular raids, earn one star at 50% destruction, two for the Keep, and three for clearing the
+          hill. Deployed troops leave your squad. Train new ones at the barracks.
         </Copy>
         <Copy>
           Adventure is peaceful. In Conquest, defenders lose at most 15% of uncollected stock, keep every
@@ -534,30 +570,44 @@ function Game({
       function desirability(t: { x: number; y: number }) {
         if (kind === 'wall' && lastWall) return -Math.hypot(t.x - lastWall.x, t.y - lastWall.y)
         const nearest = Math.min(
-          ...home.buildings.map((b) =>
-            Math.hypot(t.x - b.x - t.y + b.y, (t.x - b.x + t.y - b.y) * 0.57),
-          ),
+          ...home.buildings.map((b) => Math.hypot(t.x - b.x - t.y + b.y, (t.x - b.x + t.y - b.y) * 0.57)),
         )
         return Math.min(nearest, 3.65) - Math.hypot(t.x - (n - 1) / 2, t.y - (n - 1) / 2) * 0.08
       }
       tile = cells.sort((a, b) => desirability(b) - desirability(a))[0]
     }
     setToast('')
+    if (!b && chapter(s!).number === 2) tile = suggested(home, kind) || tile
     setPlace({ kind, id: b?.id, tile })
     world(false)
     close()
   }
   function commit() {
     if (!placement) return
-    if (!place(s!, placement.kind, placement.tile, placement.id)) return shortage()
+    const action = chapter(s!).current.action
+    if (!place(s!, placement.kind, placement.tile, placement.id)) {
+      if (!placement.id && (action === 'barracks' || action === 'wall')) {
+        setPlace(undefined)
+        open('bank')
+      }
+      return shortage()
+    }
     setPlace(undefined)
     update()
-    if (!s!.tutorial) note(structures[placement.kind][0] + (placement.id ? ' moved' : ' built'))
+    if (!placement.id && action === placement.kind) {
+      if (
+        chapter(s!).current.action === 'wall' &&
+        action === 'wall' &&
+        (s!.journal.wallKits > 0 || price(s!, 'wall').every(([i, c]) => s!.bank[i] >= c))
+      )
+        beginPlacement('wall')
+      else open('campaign')
+    } else if (!s!.tutorial) note(structures[placement.kind][0] + (placement.id ? ' moved' : ' built'))
   }
   const run = (fort: Fort, scouting = false, replay?: Report) => {
     if (!replay && !scouting) {
       if (shield(fort.id)) return note('This keep has a raid shield.')
-      if (!total(s.army)) {
+      if (fort.rank !== 0 && !total(s.army)) {
         pick(fort)
         open('train')
         return
@@ -625,6 +675,54 @@ function Game({
   }
   const pay = (list: [number, number][]) => list.every(([i, c]) => s.bank[i] >= c)
 
+  function followOrders() {
+    const game = s!
+    const goal = chapter(game).current
+    setToast('')
+    switch (goal.action) {
+      case 'tower':
+        close()
+        setPlace({ kind: 'watch', tile: { x: 8, y: 6 } })
+        break
+      case 'collect':
+        harvest(0)
+        break
+      case 'raid':
+        run(rival(regionId, 0))
+        break
+      case 'barracks':
+      case 'wall':
+        if ((goal.action === 'wall' && game.journal.wallKits) || pay(price(game, goal.action)))
+          beginPlacement(goal.action)
+        else open('bank')
+        break
+      case 'guard':
+        if (muster(game)) {
+          update()
+          open('campaign')
+        } else open('bank')
+        break
+      case 'defend':
+        if (!defenseReady(game)) return
+        close()
+        // Freeze the defended layout so pending construction cannot alter this replay.
+        setMission({ fort: JSON.parse(JSON.stringify(home)) as Fort, defense: true })
+        break
+      case 'upgrade':
+        inspect(home.buildings.find((b) => b.kind === 'keep')!)
+        break
+      case 'frontier':
+        scout(rival(regionId, goal.rank!))
+        break
+      case 'daily':
+        open('tasks')
+        break
+      case 'explore':
+        close()
+        world(true)
+        break
+    }
+  }
   const buildingCost = price(s, building.kind, taskCost(building))
   const buildingMax = building.kind === 'keep' ? 5 : lv
   const infusable = building.kind !== 'wall' && building.kind !== 'totem'
@@ -669,7 +767,11 @@ function Game({
           inspect={inspect}
           collect={harvest}
           world={() => world(true)}
-          raid={() => run(rival(regionId, 0))}
+          raid={followOrders}
+          toggle={() => {
+            s.campaign.compact = !s.campaign.compact
+            update()
+          }}
         />
       )}
       {settings}
@@ -696,8 +798,7 @@ function Game({
       {panel === 'reset' && (
         <Sheet title="Start over?" on={close}>
           <Copy>
-            This removes the local castle, inventory and raid history on this device. It cannot be
-            undone.
+            This removes the local castle, inventory and raid history on this device. It cannot be undone.
           </Copy>
           <Btn tone="raid" on={reset}>
             Erase local game
@@ -706,6 +807,71 @@ function Game({
             Keep playing
           </Btn>
         </Sheet>
+      )}
+      {panel === 'homecoming' && digest && (
+        <Sheet
+          title="While you were away"
+          tag={(home.settlement || lands[regionId].name).toUpperCase()}
+          on={close}
+        >
+          {digest.arrivals.length > 0 && (
+            <>
+              <Kicker>TRAIL REWARDS BANKED</Kicker>
+              {digest.arrivals.map((line) => (
+                <T key={line} c={light}>
+                  {line}
+                </T>
+              ))}
+              {digest.scans > 0 && (
+                <Copy>Your original finds are in the Museum. Crafting only uses the materials.</Copy>
+              )}
+            </>
+          )}
+          {digest.completed.map((line) => (
+            <T key={line}>{line}</T>
+          ))}
+          {s.pending.some((n) => n >= 1) && (
+            <>
+              <Kicker>READY TO COLLECT</Kicker>
+              {[0, 1].map((i) => (
+                <View style={row} key={i}>
+                  <Pic source={items[base + i]} size={26} />
+                  <T>
+                    {Math.floor(s.pending[i])} {materials[base + i]}
+                  </T>
+                </View>
+              ))}
+              <Btn
+                on={() => {
+                  collect(s, 0)
+                  collect(s, 1)
+                  update()
+                  close()
+                }}
+              >
+                Collect all
+              </Btn>
+            </>
+          )}
+          {digest.scans > 0 && (
+            <Btn tone="quiet" on={() => open('museum')}>
+              See my finds
+            </Btn>
+          )}
+          <Btn tone="quiet" on={() => open('campaign')}>
+            Next mission
+          </Btn>
+        </Sheet>
+      )}
+      {panel === 'campaign' && (
+        <OrdersSheet
+          s={s}
+          close={close}
+          act={followOrders}
+          bank={() => open('bank')}
+          scanner={bridge?.scanner || (testing ? () => open('scanner') : undefined)}
+          forge={() => open('forge')}
+        />
       )}
       {panel === 'edit' && (
         <Sheet title="Your trail name" on={close}>
@@ -723,30 +889,14 @@ function Game({
         </Sheet>
       )}
       {panel === 'starter' && (
-        <Sheet title="Starter Chest" tag="YOUR BANNER IS PLANTED" on={close}>
-          <View style={{ ...center, gap: 10 }}>
-            <Pic source={items[8]} size={Math.min(h * 0.19, 145)} />
-            <Heading size={21}>Welcome to {lands[regionId].name}</Heading>
-            <Copy>
-              {profile
-                ? profile.claimedTrails +
-                  ' trails • ' +
-                  profile.totalMiles +
-                  ' miles • ' +
-                  profile.totalGainFt +
-                  ' ft gained'
-                : 'Your first materials are safe in the treasury.'}
-            </Copy>
-            <Cost
-              cost={[
-                [base, s.bank[base]],
-                [base + 1, s.bank[base + 1]],
-              ]}
-            />
-            {s.firstBonus > 0 && <Copy>Includes +{s.firstBonus} of each for past milestones.</Copy>}
-          </View>
-          <Btn on={close}>Place your Watchtower</Btn>
-        </Sheet>
+        <Founding
+          s={s}
+          done={(skip) => {
+            if (skip && skipIntro(s)) setPlace(undefined)
+            close()
+            update()
+          }}
+        />
       )}
       {panel === 'buildings' && (
         <Sheet title={ages[lv - 1]} tag={'KEEP LEVEL ' + lv} on={close}>
@@ -777,9 +927,7 @@ function Game({
                 <T face="Strong">{i ? 'Timber Mill' : 'Regional Quarry'}</T>
                 <Copy>
                   {Math.floor(s.pending[i])} / {cap(s)} ·{' '}
-                  {Math.round(
-                    60 * rate(s, i) * (s.surge > now ? 3 : s.journal.harvestUntil > now ? 2 : 1),
-                  )}{' '}
+                  {Math.round(60 * rate(s, i) * (s.surge > now ? 3 : s.journal.harvestUntil > now ? 2 : 1))}{' '}
                   per min
                 </Copy>
               </View>
@@ -989,7 +1137,16 @@ function Game({
       )}
       {panel === 'train' && (
         <Sheet title="Ranger Barracks" tag={'SQUAD   ' + total(s.army) + ' / ' + capacity(s)} on={close}>
-          <Copy>Train instantly with game materials. Bring up to two champions per raid.</Copy>
+          {!has('barracks') ? (
+            <>
+              <Copy>
+                Build a post to train your own troops. Rowan lends you a patrol for the Bandit Outpost.
+              </Copy>
+              <Btn on={() => beginPlacement('barracks')}>Place barracks</Btn>
+            </>
+          ) : (
+            <Copy>Train instantly with game materials. Bring up to two champions per raid.</Copy>
+          )}
           {troops.map(([title, desc, , , , , , level, ore], i) => {
             const cost = trainPrice(s, i)
             return (
@@ -1011,7 +1168,7 @@ function Game({
                   </View>
                   <Btn
                     small
-                    disabled={lv < level || total(s.army) >= capacity(s)}
+                    disabled={!has('barracks') || lv < level || total(s.army) >= capacity(s)}
                     on={() => {
                       if (train(s, i)) update()
                       else shortage()
@@ -1073,7 +1230,10 @@ function Game({
           )}
         </Sheet>
       )}
-      {panel === 'result' && result && (
+      {panel === 'result' && result?.log.encounter && (
+        <Debrief s={s} result={result} close={close} replay={() => watch(result)} act={followOrders} />
+      )}
+      {panel === 'result' && result && !result.log.encounter && (
         <Sheet
           title={result.stars ? 'Victory at ' + result.opponent.name : 'Raid complete'}
           tag={result.percent + '% DESTRUCTION'}
@@ -1082,9 +1242,7 @@ function Game({
           <View style={{ ...center, gap: 13 }}>
             <Stars n={result.stars} size={42} />
             <Pic source={items[result.stars ? 8 : 12]} size={Math.min(123, h * 0.18)} />
-            <Heading size={18}>
-              {result.stars ? 'Regional chest credited' : 'Supplies recovered'}
-            </Heading>
+            <Heading size={18}>{result.stars ? 'Regional chest credited' : 'Supplies recovered'}</Heading>
             <Cost
               cost={[
                 [primary(result.opponent.region), result.loot[0]],
@@ -1093,7 +1251,10 @@ function Game({
               ]}
             />
           </View>
-          <Btn on={close}>Return home</Btn>
+          <Btn on={() => open('campaign')}>Next mission</Btn>
+          <Btn tone="quiet" on={close}>
+            Return home
+          </Btn>
           <Btn tone="quiet" on={() => watch(result)}>
             Watch Replay
           </Btn>
@@ -1125,7 +1286,11 @@ function Game({
               >
                 <View style={controls}>
                   <Kicker>
-                    {r.defense ? 'DEFENSE' : 'ATTACK'} • {r.percent}%
+                    {r.log.encounter === 'defense'
+                      ? r.stars
+                        ? 'PASS HELD'
+                        : 'REGROUPED'
+                      : (r.defense ? 'DEFENSE' : 'ATTACK') + ' • ' + r.percent + '%'}
                   </Kicker>
                   <Stars n={r.stars} size={17} />
                 </View>
@@ -1145,15 +1310,15 @@ function Game({
                 </View>
                 {r.defense && (
                   <Copy>
-                    Lost {r.lost[0]} {materials[base]} and {r.lost[1]} {materials[base + 1]} from
-                    uncollected stock.
+                    Lost {r.lost[0]} {materials[base]} and {r.lost[1]} {materials[base + 1]} from uncollected
+                    stock.
                   </Copy>
                 )}
                 <View style={row}>
                   <Btn small tone="quiet" style={{ flex: 1 }} on={() => watch(r)}>
                     Watch Replay
                   </Btn>
-                  {r.defense && (
+                  {r.defense && !r.log.encounter && (
                     <Btn
                       small
                       tone="raid"
@@ -1240,9 +1405,7 @@ function Game({
           {testing && (
             <>
               <Kicker>TRY A DEMO TRAIL EVENT</Kicker>
-              <Copy>
-                Simulated activity affects this local save. Choose a region to try travel rewards.
-              </Copy>
+              <Copy>Simulated activity affects this local save. Choose a region to try travel rewards.</Copy>
               {regionSelect}
               <View style={row}>
                 {(['hike', 'scan'] as const).map((type) => (
@@ -1253,11 +1416,7 @@ function Game({
                     on={() => {
                       if (type === 'scan') return open('scanner')
                       tick(s, Date.now())
-                      trail(
-                        s,
-                        { id: messageID(), type, region, miles: type === 'hike' ? 4 : 0 },
-                        Date.now(),
-                      )
+                      trail(s, { id: messageID(), type, region, miles: type === 'hike' ? 4 : 0 }, Date.now())
                       update()
                       note('3× harvest • supplies credited')
                     }}
@@ -1283,9 +1442,7 @@ function Game({
             <>
               <Copy>Build a Caravan Post to send and receive materials with Campfire friends.</Copy>
               <Cost cost={price(s, 'post')} bank={s.bank} />
-              <Btn on={() => (pay(price(s, 'post')) ? gates('post') : shortage())}>
-                Place Caravan Post
-              </Btn>
+              <Btn on={() => (pay(price(s, 'post')) ? gates('post') : shortage())}>Place Caravan Post</Btn>
             </>
           ) : panel === 'trade' ? (
             <>
@@ -1418,9 +1575,7 @@ function Game({
         <Sheet title={s.crew || 'Hiking crews'} tag="CREW HALL   /   5–20 HIKERS" on={close}>
           {!has('hall') ? (
             <>
-              <Copy>
-                Build a Crew Hall to join hikers, share defenders and unlock a weekly miles chest.
-              </Copy>
+              <Copy>Build a Crew Hall to join hikers, share defenders and unlock a weekly miles chest.</Copy>
               <Cost cost={price(s, 'hall')} bank={s.bank} />
               <Btn on={() => (pay(price(s, 'hall')) ? gates('hall') : shortage())}>Place Crew Hall</Btn>
             </>
@@ -1562,9 +1717,7 @@ function Game({
       )}
       {donate && (
         <Sheet title={'Defend ' + to.name} on={() => open('crew')}>
-          <Copy>
-            Send up to three trained units. They deploy from the Crew Hall during the next attack.
-          </Copy>
+          <Copy>Send up to three trained units. They deploy from the Crew Hall during the next attack.</Copy>
           {basicTroops.map((_, i) => (
             <LineItem key={i} active={donor === i} on={() => setDonor(i)}>
               <Pic source={units[i]} size={36} />
@@ -1609,7 +1762,7 @@ function Game({
           pointerEvents="none"
           style={{
             position: 'absolute',
-            bottom: panel === blank ? (placement || s.tutorial ? 166 : 108) : Math.max(20, h * 0.04),
+            bottom: panel === blank ? (placement || s.tutorial ? 180 : 178) : Math.max(20, h * 0.04),
             left: 10,
             right: 10,
             alignItems: 'center',
