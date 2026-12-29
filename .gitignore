@@ -8,4 +8,3 @@ scratch/
 library-files/
 .env*
 *.zip
-supabase/.temp/

@@ -56,7 +56,7 @@ import type {
 } from "../types/schema";
 import { pine, cream, sienna, gold, serif, ui, mono } from "../theme/tokens";
 import { useTrailclaimStore } from "../data/Journal";
-import { randomUUID } from "expo-crypto";
+import { uuid } from "expo";
 import { castleEnabled } from "../stronghold/api";
 import { useAuth } from "../services/supabase/AuthContext";
 import { useHike, isWebPreview } from "../data/useHike";
@@ -963,7 +963,7 @@ export function TrailheadKioskScreen({
       if (picked.canceled || !picked.assets?.[0]) return;
       const asset = picked.assets[0];
       if (!user) return;
-      const capture = { captureId: randomUUID(), capturedAt: Date.now() };
+      const capture = { captureId: uuid.v4(), capturedAt: Date.now() };
       const pt = hike.currentCoord ?? userCoord;
       const expected = (
         recorded
@@ -1097,7 +1097,7 @@ export function TrailheadKioskScreen({
 
     // Optimistic local record + real Supabase cloud save & PostGIS verification (BOTH curated & custom!)
     if (!isWebPreview && user) {
-      const localId = randomUUID();
+      const localId = uuid.v4();
       addLocalHikeOptimistic({
         id: localId,
         user_id: user.id,

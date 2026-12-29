@@ -32,7 +32,7 @@ import { Topo } from "../components/Topo";
 import { exportCard } from "../components/exportCard";
 import { pine, gold, cream, sienna, serif, ui, mono } from "../theme/tokens";
 import { useTrailclaimStore } from "../data/Journal";
-import { randomUUID } from "expo-crypto";
+import { uuid } from "expo";
 import { RewardCard } from "../stronghold/Castle";
 import { useAuth } from "../services/supabase/AuthContext";
 import {
@@ -259,7 +259,7 @@ export function RocksScreen(p: Props) {
 
     const asset = picked.assets[0];
     if (!user) return;
-    capture.current = { captureId: randomUUID(), capturedAt: Date.now() };
+    capture.current = { captureId: uuid.v4(), capturedAt: Date.now() };
     setPhotoUri(asset.uri);
     setPhotoBase64(asset.base64 ?? null);
     setPhotoMime(asset.mimeType ?? "image/jpeg");

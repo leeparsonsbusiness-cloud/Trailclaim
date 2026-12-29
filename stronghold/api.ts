@@ -1,5 +1,5 @@
 import AsyncStorage from '@react-native-async-storage/async-storage'
-import { randomUUID } from 'expo-crypto'
+import { uuid } from 'expo'
 import { supabase } from '../services/supabase/client'
 import { createSession, type Status, type Copy } from './save'
 import type { Cloud } from './receipts'
@@ -25,7 +25,7 @@ export function newSession(uid: string, signal: (status: Status) => void) {
     open: () => openCastle(uid),
     push: (rev, token, state) =>
       rpc(uid, 'stronghold_save', { p_revision: rev, p_token: token, p_state: state }),
-    id: randomUUID,
+    id: uuid.v4,
     signal,
   })
 }

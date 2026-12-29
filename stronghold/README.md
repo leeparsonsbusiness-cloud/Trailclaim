@@ -20,4 +20,4 @@ The ledger and gross earnings counters are server-owned. Forge spending and solo
 
 ## Verification
 
-Run `npm ci`, `npx tsc --noEmit`, and `npm run test:stronghold`. The SQL fixture loads PostGIS locally with invented accounts and points. It requires no customer data or keys. The migration expects the current parent database and its public PostGIS extension. The early schema.sql snapshot alone is insufficient. Production rollback of the UI can use a build with the feature flag omitted, leaving saves and receipts intact.
+Run `npm ci`, `npx tsc --noEmit`, `node --test tests/stronghold/client.cjs` and `node tests/stronghold/postgis.mjs`. The SQL fixture loads PostGIS locally with invented accounts and points. It requires no customer data or keys. The migration expects the current parent database and its public PostGIS extension. The early schema.sql snapshot alone is insufficient. Production rollback of the UI can use a build with the feature flag omitted, leaving saves and receipts intact.
