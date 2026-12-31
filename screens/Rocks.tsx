@@ -513,8 +513,8 @@ export function RocksScreen(p: Props) {
           rock.fuzzed_zone ||
           `LOGGED IN ${shortParkName(activePark.name).toUpperCase()}`,
         watermark: profile?.handle
-          ? `trailclaim.app/@${profile.handle}`
-          : "trailclaim.app",
+          ? `trailclaim.com/@${profile.handle}`
+          : "trailclaim.com",
         filename: `Trailclaim-${rock.rock_name.replace(/[^a-z0-9]+/gi, "-")}.png`,
         isRockCard: true,
       });
@@ -664,8 +664,8 @@ export function RocksScreen(p: Props) {
             <View style={[s.between, { paddingHorizontal: 14 }]}>
               <Text style={{ fontFamily: ui, fontSize: 10, color: gold }}>
                 {profile?.handle
-                  ? `trailclaim.app/@${profile.handle}`
-                  : "trailclaim.app"}
+                  ? `trailclaim.com/@${profile.handle}`
+                  : "trailclaim.com"}
               </Text>
               <Brand small />
             </View>

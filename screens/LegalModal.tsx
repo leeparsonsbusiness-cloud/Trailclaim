@@ -125,7 +125,7 @@ export function LegalModal({
                 textAlign: "center",
               }}
             >
-              Trailclaim v1.0 · Contact: support@trailclaim.app
+              Trailclaim v1.0 · trailclaim.com/support
             </Text>
 
             <Button name="Done" color={gold} on={onClose} />

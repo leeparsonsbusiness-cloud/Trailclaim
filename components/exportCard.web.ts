@@ -91,14 +91,14 @@ export async function exportCard(
     ctx.fillText(info.parkSummary, 540, 1084, 900);
   }
 
-  // Footer with organic trailclaim.app watermark
+  // Footer with organic trailclaim.com watermark
   ctx.textAlign = "left";
   ctx.font = "23px monospace";
   ctx.fillStyle = "#c8d1c9";
   ctx.fillText(info.park.toUpperCase(), 84, 1234, 580);
   ctx.font = "20px " + ui + ", sans-serif";
   ctx.fillStyle = gold;
-  ctx.fillText(info.watermark || "trailclaim.app", 84, 1268);
+  ctx.fillText(info.watermark || "trailclaim.com", 84, 1268);
 
   ctx.textAlign = "right";
   ctx.font = "34px " + serif + ", serif";

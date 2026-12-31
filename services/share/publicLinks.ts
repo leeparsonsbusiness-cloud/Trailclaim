@@ -1,26 +1,20 @@
 import { Platform, Share } from "react-native";
 
-export const PRODUCTION_WEB_ORIGIN =
+export const PRODUCTION_WEB_ORIGIN = "https://trailclaim.com";
+
+export const EXPO_WEB_APP_ORIGIN =
   "https://trailclaim-leeparsonsbusiness-clouds-projects.vercel.app";
 
 export function getPublicWebOrigin(): string {
-  if (
-    Platform.OS === "web" &&
-    typeof window !== "undefined" &&
-    window.location?.origin &&
-    window.location.origin.startsWith("http")
-  ) {
-    return window.location.origin.replace(/\/+$/, "");
-  }
   return PRODUCTION_WEB_ORIGIN;
 }
 
 export function buildTrailShareUrl(trailId: string): string {
-  return `${getPublicWebOrigin()}/?trail=${encodeURIComponent(trailId)}`;
+  return `${EXPO_WEB_APP_ORIGIN}/?trail=${encodeURIComponent(trailId)}`;
 }
 
 export function buildPublicShareUrl(slug: string): string {
-  return `${getPublicWebOrigin()}/?share=${encodeURIComponent(slug)}`;
+  return `${PRODUCTION_WEB_ORIGIN}/share/${encodeURIComponent(slug)}`;
 }
 
 export function buildProfileShareSlug(handle: string | null | undefined, userId: string): string {

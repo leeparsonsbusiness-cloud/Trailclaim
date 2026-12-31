@@ -124,8 +124,8 @@ export function Completion({
         badge: badge + " · " + tag,
         parkSummary,
         watermark: profile?.handle
-          ? `trailclaim.app/@${profile.handle}`
-          : "trailclaim.app",
+          ? `trailclaim.com/@${profile.handle}`
+          : "trailclaim.com",
       });
       set(Platform.OS === "web" ? "PNG downloaded." : "Share sheet opened.");
     } catch {
@@ -275,8 +275,8 @@ export function Completion({
                 </Text>
                 <Text style={{ fontFamily: ui, fontSize: 10, color: gold }}>
                   {profile?.handle
-                    ? `trailclaim.app/@${profile.handle}`
-                    : "trailclaim.app"}
+                    ? `trailclaim.com/@${profile.handle}`
+                    : "trailclaim.com"}
                 </Text>
               </View>
               <Brand small />
